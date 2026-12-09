@@ -1,0 +1,8 @@
+.env
+.env.*
+*credentials*.json
+*.secret.*
+__pycache__/
+*.pyc
+evals/results/
+desktop.ini

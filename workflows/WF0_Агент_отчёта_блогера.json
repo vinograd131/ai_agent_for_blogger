@@ -1,0 +1,1397 @@
+{
+  "name": "WF0 Агент отчёта блогера",
+  "nodes": [
+    {
+      "parameters": {
+        "content": "## 🤖 ИИ-агент «Ежемесячный отчёт по статистике блогера»\nРеализация TO-BE из ДЗ 1 (граф навыков A1–F5). Имена нод начинаются с ID навыка.\n\n**Роли:** PR-менеджер и блогер общаются с одним Telegram-ботом (`/role pr`, `/role blogger`, `/role demo`).\n\n**Сценарий:** `/report` → расчёт отчёта кодом (B) → ИИ-аналитик (C) → контролёр цифр (QA) → проверка PR с кнопками и доработкой ≤ 2 кругов (D) → сводка блогеру с кнопками по рубрикам, ответы на вопросы, перепроверка данных, эскалации, напоминания (E) → фиксация квот, база знаний, метрики (F).\n\n**Надёжность:** Retry On Fail на ИИ и Telegram, ветки ошибок ИИ → ERR0, контролёр цифр, structured output.\n**Память:** состояние цикла и база знаний прошлых выводов — в static data workflow.\n**Ограничение демо:** этап 1 (сбор по API площадок) заменён демо-набором за ноябрь 2026 в ноде B.",
+        "width": 520,
+        "height": 560,
+        "color": 4
+      },
+      "id": "a95f1ae2-7343-46a7-a3a0-e448c8f2f886",
+      "name": "Описание агента",
+      "type": "n8n-nodes-base.stickyNote",
+      "typeVersion": 1,
+      "position": [
+        -560,
+        -700
+      ]
+    },
+    {
+      "parameters": {
+        "content": "### R — приём сообщений\nОдин Telegram Trigger (у бота один вебхук). R1 определяет роль, этап цикла и маршрут, R2 разводит по веткам.",
+        "width": 700,
+        "height": 260,
+        "color": 7
+      },
+      "id": "a09fa2b2-e8ec-4872-80a0-eef08b477e69",
+      "name": "Маршрутизация",
+      "type": "n8n-nodes-base.stickyNote",
+      "typeVersion": 1,
+      "position": [
+        -80,
+        -320
+      ]
+    },
+    {
+      "parameters": {
+        "content": "### Этапы 2–4 TO-BE: расчёт → ИИ-аналитик → контролёр → проверка PR\nЦифры считает код (B), LLM только объясняет. QA1 сверяет каждую цифру в выводах с отчётом.",
+        "width": 1300,
+        "height": 1220,
+        "color": 5
+      },
+      "id": "03afeb21-9c64-427f-82ff-158fa6031ea9",
+      "name": "Этапы 2–4",
+      "type": "n8n-nodes-base.stickyNote",
+      "typeVersion": 1,
+      "position": [
+        640,
+        -320
+      ]
+    },
+    {
+      "parameters": {
+        "content": "### Этап 5 TO-BE: согласование с блогером\nКнопки по рубрикам (E8), классификация свободных реплик (E5), ответы только по данным (E6–E7 + QA2), перепроверка данных (E9–E10), эскалация спорных рубрик (E11), фиксация (E15–F5).",
+        "width": 1520,
+        "height": 700,
+        "color": 6
+      },
+      "id": "5f8af764-4d01-43ee-93ea-a9afb03ce6cd",
+      "name": "Этап 5",
+      "type": "n8n-nodes-base.stickyNote",
+      "typeVersion": 1,
+      "position": [
+        640,
+        960
+      ]
+    },
+    {
+      "parameters": {
+        "content": "### E2–E4 таймеры\nНапоминание блогеру и эскалация PR. Демо: 2 + 2 мин (рабочий режим: 48 ч и 24 ч).\nОтдельного расписания нет: сроки проверяются при каждом сообщении боту (например, /status) — так не тратится лимит запусков.",
+        "width": 520,
+        "height": 300,
+        "color": 3
+      },
+      "id": "207c3a70-fb65-40ab-8a56-ea74cdf0bf43",
+      "name": "Таймеры",
+      "type": "n8n-nodes-base.stickyNote",
+      "typeVersion": 1,
+      "position": [
+        -80,
+        1500
+      ]
+    },
+    {
+      "parameters": {
+        "updates": [
+          "message",
+          "callback_query"
+        ],
+        "additionalFields": {}
+      },
+      "id": "e53df519-e3e4-41ea-ae31-6ec5fd904215",
+      "name": "Telegram Trigger",
+      "type": "n8n-nodes-base.telegramTrigger",
+      "typeVersion": 1.1,
+      "position": [
+        -40,
+        0
+      ],
+      "webhookId": "a08ac688-9c78-4729-91b8-2661f29bb043"
+    },
+    {
+      "parameters": {
+        "jsCode": "const sd = $getWorkflowStaticData('global');\nsd.roles = sd.roles || {}; sd.chats = sd.chats || {}; sd.log = sd.log || [];\nfunction log(step, event) { sd.log.push({ t: new Date().toISOString(), step, event }); if (sd.log.length > 200) sd.log.shift(); }\nfunction msgs(list) { return list.filter(m => m && m.chatId && m.text).map(m => ({ json: Object.assign({ next: 'send' }, m, { text: String(m.text).slice(0, 4000) }) })); }\nfunction nums(t) {\n  const out = []; const re = /\\d+(?:[ \\u00a0]\\d{3})*(?:[.,]\\d+)?(\\s?%)?/g; let m;\n  while ((m = re.exec(String(t)))) { const v = parseFloat(m[0].replace(/%/, '').replace(/[ \\u00a0]/g, '').replace(',', '.')); if (!isNaN(v)) out.push({ v, pct: !!m[1] }); }\n  return out;\n}\nfunction unknownNumbers(text, facts) {\n  const allowed = nums(facts);\n  const pct = allowed.filter(a => a.pct).map(a => a.v);\n  const plain = allowed.filter(a => !a.pct).map(a => a.v);\n  for (const a of plain.slice()) if (a >= 1000) { plain.push(Math.round(a / 100) / 10); plain.push(Math.round(a / 1000)); }\n  const near = (n, pool) => pool.some(b => Math.abs(n - b) <= (Number.isInteger(n) ? 0.5 : 0.051) + 0.02 * Math.abs(b));\n  const bad = [];\n  for (const { v, pct: isPct } of nums(text)) {\n    if (isPct) { if (!near(v, pct)) bad.push(v + '%'); continue; }\n    if (Number.isInteger(v) && v <= 31) continue;\n    if (v === 2025 || v === 2026) continue;\n    if (!near(v, plain) && !near(v, pct)) bad.push(v);\n  }\n  return [...new Set(bad)];\n}\nfunction pubLabel(p) { return p.date.slice(8, 10) + '.' + p.date.slice(5, 7) + ' ' + p.platform + ' «' + p.title + '»'; }\nfunction escalationText(r, why) {\n  return '👔 PR-менеджеру — спорная рубрика (E11)\\n«' + r.name + '»: предложен статус «' + r.status + '» (' + r.reason + ').\\n' +\n    'Медианный индекс ' + r.medianIndex + ', прошлый месяц ' + (r.prevIndex ?? 'нет данных') + ', медиана ER ' + r.erMedian + '%.\\n' +\n    'Блогер: «' + why + '».\\nРекомендация эксперта: не удалять рубрику, а предложить сменить подачу. Окончательное решение за блогером.';\n}\n\nconst u = $input.first().json;\nlet chatId, text = '', cb = '', kind = 'text', callbackId = null;\nif (u.callback_query) { const q = u.callback_query; chatId = q.message.chat.id; cb = q.data || ''; kind = 'callback'; callbackId = q.id; }\nelse if (u.message) { const m = u.message; chatId = m.chat.id; if (typeof m.text === 'string') text = m.text.trim(); else kind = m.voice ? 'voice' : m.sticker ? 'sticker' : m.photo ? 'photo' : 'other'; }\nelse return [{ json: { branch: 'ignore', route: 'ignore' } }];\n\nconst role = sd.roles[chatId] || null;\nconst c = sd.cycle || null; const stage = c ? c.stage : null;\nconst cmd = text.startsWith('/') ? text.split(/\\s+/)[0].toLowerCase().split('@')[0] : '';\nconst arg = (text.split(/\\s+/)[1] || '').toLowerCase();\nconst isPR = role === 'pr' || role === 'demo';\nconst isBl = role === 'blogger' || role === 'demo';\n\nif (isBl && c && stage === 'blogger' && !cmd && (kind !== 'callback' || cb.startsWith('rub:'))) { c.lastBloggerAt = Date.now(); c.reminders = 0; }\n\nlet route = 'unknown', branch = 'service';\nif (cmd === '/start' || cmd === '/help') route = 'help';\nelse if (cmd === '/role') route = 'role';\nelse if (cmd === '/status') route = 'status';\nelse if (cmd === '/reset') route = 'reset';\nelse if (!role) route = 'no_role';\nelse if (cmd === '/report' || cmd === '/retry') { if (isPR) { branch = 'report'; route = 'report'; } else route = 'forbidden_pr'; }\nelse if (cmd) route = 'unknown_cmd';\nelse if (kind === 'callback') {\n  if (cb.startsWith('pr:')) { if (isPR) { branch = 'pr_button'; route = 'pr_button'; } else route = 'forbidden_pr'; }\n  else if (cb.startsWith('rub:')) { if (isBl) { branch = 'rubric_button'; route = 'rubric_button'; } else route = 'forbidden_bl'; }\n}\nelse if (kind !== 'text' || !text) route = 'non_text';\nelse if (isPR && stage === 'pr_comment') { branch = 'pr_comment'; route = 'pr_comment'; }\nelse if (isBl && stage === 'blogger') { branch = 'blogger_text'; route = 'blogger_text'; }\nelse route = isBl ? 'blogger_idle' : 'pr_idle';\n\nreturn [{ json: { chatId, text, cb, kind, callbackId, role, route, branch, arg, stage } }];\n"
+      },
+      "id": "6212b214-be7c-4ccb-bc9f-f7c81ee68565",
+      "name": "R1 Разбор сообщения и роль",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        180,
+        0
+      ]
+    },
+    {
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "loose"
+          },
+          "conditions": [
+            {
+              "id": "00e51a68-12ee-437d-b19d-dd69544a5f1f",
+              "leftValue": "={{ $json.kind }}",
+              "rightValue": "callback",
+              "operator": {
+                "type": "string",
+                "operation": "equals"
+              }
+            }
+          ],
+          "combinator": "and"
+        },
+        "options": {}
+      },
+      "id": "e5e8d558-80aa-4fff-bb38-0af85fa05436",
+      "name": "R0 Это нажатие кнопки?",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2,
+      "position": [
+        400,
+        -200
+      ]
+    },
+    {
+      "parameters": {
+        "resource": "callback",
+        "operation": "answerQuery",
+        "queryId": "={{ $json.callbackId }}",
+        "additionalFields": {}
+      },
+      "id": "92e76fef-5f6b-4db8-9c6d-1c9c1b667c25",
+      "name": "R0 Ответ на нажатие кнопки",
+      "type": "n8n-nodes-base.telegram",
+      "typeVersion": 1.2,
+      "position": [
+        620,
+        -220
+      ],
+      "retryOnFail": true,
+      "maxTries": 3,
+      "waitBetweenTries": 3000,
+      "onError": "continueRegularOutput",
+      "webhookId": "69b90b5d-cdba-4240-ad8e-6e7e72997a69"
+    },
+    {
+      "parameters": {
+        "rules": {
+          "values": [
+            {
+              "conditions": {
+                "options": {
+                  "caseSensitive": true,
+                  "leftValue": "",
+                  "typeValidation": "loose"
+                },
+                "conditions": [
+                  {
+                    "id": "12e33698-e30e-45fb-b8d5-faa97823f272",
+                    "leftValue": "={{ $json.branch }}",
+                    "rightValue": "service",
+                    "operator": {
+                      "type": "string",
+                      "operation": "equals"
+                    }
+                  }
+                ],
+                "combinator": "and"
+              },
+              "renameOutput": true,
+              "outputKey": "service"
+            },
+            {
+              "conditions": {
+                "options": {
+                  "caseSensitive": true,
+                  "leftValue": "",
+                  "typeValidation": "loose"
+                },
+                "conditions": [
+                  {
+                    "id": "e9ba82bd-4fce-4897-844a-0f9ed1350314",
+                    "leftValue": "={{ $json.branch }}",
+                    "rightValue": "report",
+                    "operator": {
+                      "type": "string",
+                      "operation": "equals"
+                    }
+                  }
+                ],
+                "combinator": "and"
+              },
+              "renameOutput": true,
+              "outputKey": "report"
+            },
+            {
+              "conditions": {
+                "options": {
+                  "caseSensitive": true,
+                  "leftValue": "",
+                  "typeValidation": "loose"
+                },
+                "conditions": [
+                  {
+                    "id": "f2f25460-6dc4-492d-aac1-ef65d2c2bef1",
+                    "leftValue": "={{ $json.branch }}",
+                    "rightValue": "pr_button",
+                    "operator": {
+                      "type": "string",
+                      "operation": "equals"
+                    }
+                  }
+                ],
+                "combinator": "and"
+              },
+              "renameOutput": true,
+              "outputKey": "pr_button"
+            },
+            {
+              "conditions": {
+                "options": {
+                  "caseSensitive": true,
+                  "leftValue": "",
+                  "typeValidation": "loose"
+                },
+                "conditions": [
+                  {
+                    "id": "44016ff6-3fb2-49cd-b71f-66c9a973ee9f",
+                    "leftValue": "={{ $json.branch }}",
+                    "rightValue": "pr_comment",
+                    "operator": {
+                      "type": "string",
+                      "operation": "equals"
+                    }
+                  }
+                ],
+                "combinator": "and"
+              },
+              "renameOutput": true,
+              "outputKey": "pr_comment"
+            },
+            {
+              "conditions": {
+                "options": {
+                  "caseSensitive": true,
+                  "leftValue": "",
+                  "typeValidation": "loose"
+                },
+                "conditions": [
+                  {
+                    "id": "34f0e31f-ce39-4d29-9efe-520e1ad550bd",
+                    "leftValue": "={{ $json.branch }}",
+                    "rightValue": "rubric_button",
+                    "operator": {
+                      "type": "string",
+                      "operation": "equals"
+                    }
+                  }
+                ],
+                "combinator": "and"
+              },
+              "renameOutput": true,
+              "outputKey": "rubric_button"
+            },
+            {
+              "conditions": {
+                "options": {
+                  "caseSensitive": true,
+                  "leftValue": "",
+                  "typeValidation": "loose"
+                },
+                "conditions": [
+                  {
+                    "id": "f14e330e-a9f4-4918-b76e-d65cd97a80d6",
+                    "leftValue": "={{ $json.branch }}",
+                    "rightValue": "blogger_text",
+                    "operator": {
+                      "type": "string",
+                      "operation": "equals"
+                    }
+                  }
+                ],
+                "combinator": "and"
+              },
+              "renameOutput": true,
+              "outputKey": "blogger_text"
+            }
+          ]
+        },
+        "options": {}
+      },
+      "id": "8bf9c775-71c2-4739-9542-3cbf71d4770e",
+      "name": "R2 Маршрут",
+      "type": "n8n-nodes-base.switch",
+      "typeVersion": 3,
+      "position": [
+        400,
+        60
+      ]
+    },
+    {
+      "parameters": {
+        "chatId": "={{ $json.chatId }}",
+        "text": "={{ $json.text }}",
+        "additionalFields": {
+          "appendAttribution": false
+        }
+      },
+      "id": "ed1f2f23-0f2a-49c7-88be-74b20a6f4ee0",
+      "name": "R4 Отправка сообщений",
+      "type": "n8n-nodes-base.telegram",
+      "typeVersion": 1.2,
+      "position": [
+        2400,
+        300
+      ],
+      "retryOnFail": true,
+      "maxTries": 3,
+      "waitBetweenTries": 3000,
+      "webhookId": "51182ebb-1548-4f34-b904-c29787f4b9b7"
+    },
+    {
+      "parameters": {
+        "jsCode": "const sd = $getWorkflowStaticData('global');\nsd.roles = sd.roles || {}; sd.chats = sd.chats || {}; sd.log = sd.log || [];\nfunction log(step, event) { sd.log.push({ t: new Date().toISOString(), step, event }); if (sd.log.length > 200) sd.log.shift(); }\nfunction msgs(list) { return list.filter(m => m && m.chatId && m.text).map(m => ({ json: Object.assign({ next: 'send' }, m, { text: String(m.text).slice(0, 4000) }) })); }\nfunction nums(t) {\n  const out = []; const re = /\\d+(?:[ \\u00a0]\\d{3})*(?:[.,]\\d+)?(\\s?%)?/g; let m;\n  while ((m = re.exec(String(t)))) { const v = parseFloat(m[0].replace(/%/, '').replace(/[ \\u00a0]/g, '').replace(',', '.')); if (!isNaN(v)) out.push({ v, pct: !!m[1] }); }\n  return out;\n}\nfunction unknownNumbers(text, facts) {\n  const allowed = nums(facts);\n  const pct = allowed.filter(a => a.pct).map(a => a.v);\n  const plain = allowed.filter(a => !a.pct).map(a => a.v);\n  for (const a of plain.slice()) if (a >= 1000) { plain.push(Math.round(a / 100) / 10); plain.push(Math.round(a / 1000)); }\n  const near = (n, pool) => pool.some(b => Math.abs(n - b) <= (Number.isInteger(n) ? 0.5 : 0.051) + 0.02 * Math.abs(b));\n  const bad = [];\n  for (const { v, pct: isPct } of nums(text)) {\n    if (isPct) { if (!near(v, pct)) bad.push(v + '%'); continue; }\n    if (Number.isInteger(v) && v <= 31) continue;\n    if (v === 2025 || v === 2026) continue;\n    if (!near(v, plain) && !near(v, pct)) bad.push(v);\n  }\n  return [...new Set(bad)];\n}\nfunction pubLabel(p) { return p.date.slice(8, 10) + '.' + p.date.slice(5, 7) + ' ' + p.platform + ' «' + p.title + '»'; }\nfunction escalationText(r, why) {\n  return '👔 PR-менеджеру — спорная рубрика (E11)\\n«' + r.name + '»: предложен статус «' + r.status + '» (' + r.reason + ').\\n' +\n    'Медианный индекс ' + r.medianIndex + ', прошлый месяц ' + (r.prevIndex ?? 'нет данных') + ', медиана ER ' + r.erMedian + '%.\\n' +\n    'Блогер: «' + why + '».\\nРекомендация эксперта: не удалять рубрику, а предложить сменить подачу. Окончательное решение за блогером.';\n}\n\nconst m = $input.first().json;\nconst c = sd.cycle || null;\nconst HELP = 'Я ИИ-агент ежемесячного отчёта по статистике блогера.\\n\\n' +\n  'Роли: /role pr — PR-менеджер, /role blogger — блогер, /role demo — обе роли в одном чате (для демонстрации).\\n\\n' +\n  'PR-менеджер: /report — собрать отчёт за месяц, проверить выводы ИИ и отправить блогеру.\\n' +\n  'Блогер: решения по рубрикам кнопками, вопросы и замечания — обычным текстом (например: «почему Закулисье на паузу?» или «у влога 12 ноября было 80к, а не 8к»).\\n\\n' +\n  '/status — где сейчас отчёт, /reset — начать демо заново.';\nconst STAGES = { analysis: 'ИИ-аналитик готовит выводы', pr_review: 'ждёт проверки PR-менеджера', pr_comment: 'ждёт комментарий PR-менеджера', blogger: 'на согласовании у блогера', done: 'согласован и зафиксирован' };\nlet text;\nswitch (m.route) {\n  case 'help': text = HELP; break;\n  case 'role': {\n    const map = { pr: 'pr', 'пр': 'pr', blogger: 'blogger', 'блогер': 'blogger', demo: 'demo', 'демо': 'demo' };\n    const role = map[m.arg];\n    if (!role) { text = 'Укажите роль: /role pr, /role blogger или /role demo'; break; }\n    sd.roles[m.chatId] = role;\n    if (role === 'pr' || role === 'demo') sd.chats.pr = m.chatId;\n    if (role === 'blogger' || role === 'demo') sd.chats.blogger = m.chatId;\n    log('R', 'назначена роль ' + role);\n    text = { pr: '👔 Роль: PR-менеджер. Запустите /report, чтобы собрать отчёт.', blogger: '🎙 Роль: блогер. Сюда придёт сводка отчёта на согласование.', demo: '🎭 Демо-режим: в этом чате обе роли — PR-менеджер и блогер. Запустите /report.' }[role];\n    break;\n  }\n  case 'status': {\n    if (!c) { text = 'Отчёт ещё не собирался. PR-менеджер: /report'; break; }\n    const dec = c.report.rubrics.map(r => '• ' + r.name + ': ' + r.status + ' — ' + ({ ok: 'согласовано', disputed: 'спорная' }[c.decisions[r.i]] || 'ждём решения')).join('\\n');\n    text = '📋 Отчёт за ' + c.monthLabel + ': ' + (STAGES[c.stage] || c.stage) + '. Круг доработки: ' + (c.round || 0) + ' из 2.\\n\\n' + dec + '\\n\\nЖурнал:\\n' + sd.log.slice(-6).map(l => l.t.slice(11, 19) + ' ' + l.step + ' — ' + l.event).join('\\n');\n    break;\n  }\n  case 'reset': sd.cycle = null; sd.knowledge = null; sd.log = []; text = '🔄 Демо сброшено: отчёт и база знаний вернулись к исходным. Роли сохранены. PR-менеджер: /report'; break;\n  case 'no_role': text = 'Сначала выберите роль: /role pr (PR-менеджер), /role blogger (блогер) или /role demo (обе роли).'; break;\n  case 'forbidden_pr': text = 'Это действие доступно только PR-менеджеру.'; break;\n  case 'forbidden_bl': text = 'Решения по рубрикам принимает блогер.'; break;\n  case 'non_text': text = 'Пока понимаю только текст и кнопки 🙂 Напишите, пожалуйста, сообщением.'; break;\n  case 'unknown_cmd': text = 'Не знаю такой команды. /help — список команд.'; break;\n  case 'blogger_idle': text = c && c.stage === 'done' ? 'Отчёт за ' + c.monthLabel + ' уже согласован 👍 Новая сводка придёт в следующем месяце.' : 'Сейчас нет отчёта на согласовании — сводка придёт, когда PR-менеджер её утвердит.'; break;\n  case 'pr_idle': text = c && c.stage === 'pr_review' ? 'Пакет ждёт решения: нажмите «Утвердить» или «На доработку» под ним.' : c && c.stage === 'blogger' ? 'Отчёт на согласовании у блогера. /status — подробности.' : 'Чтобы собрать отчёт, отправьте /report.'; break;\n  default: text = 'Не понял запрос. /help — что я умею.';\n}\nreturn msgs([{ chatId: m.chatId, text }]);\n"
+      },
+      "id": "e06a3b2a-a011-4e22-86ca-aa16288a8289",
+      "name": "R3 Команды и служебные ответы",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        660,
+        -60
+      ]
+    },
+    {
+      "parameters": {
+        "jsCode": "const sd = $getWorkflowStaticData('global');\nsd.roles = sd.roles || {}; sd.chats = sd.chats || {}; sd.log = sd.log || [];\nfunction log(step, event) { sd.log.push({ t: new Date().toISOString(), step, event }); if (sd.log.length > 200) sd.log.shift(); }\nfunction msgs(list) { return list.filter(m => m && m.chatId && m.text).map(m => ({ json: Object.assign({ next: 'send' }, m, { text: String(m.text).slice(0, 4000) }) })); }\nfunction nums(t) {\n  const out = []; const re = /\\d+(?:[ \\u00a0]\\d{3})*(?:[.,]\\d+)?(\\s?%)?/g; let m;\n  while ((m = re.exec(String(t)))) { const v = parseFloat(m[0].replace(/%/, '').replace(/[ \\u00a0]/g, '').replace(',', '.')); if (!isNaN(v)) out.push({ v, pct: !!m[1] }); }\n  return out;\n}\nfunction unknownNumbers(text, facts) {\n  const allowed = nums(facts);\n  const pct = allowed.filter(a => a.pct).map(a => a.v);\n  const plain = allowed.filter(a => !a.pct).map(a => a.v);\n  for (const a of plain.slice()) if (a >= 1000) { plain.push(Math.round(a / 100) / 10); plain.push(Math.round(a / 1000)); }\n  const near = (n, pool) => pool.some(b => Math.abs(n - b) <= (Number.isInteger(n) ? 0.5 : 0.051) + 0.02 * Math.abs(b));\n  const bad = [];\n  for (const { v, pct: isPct } of nums(text)) {\n    if (isPct) { if (!near(v, pct)) bad.push(v + '%'); continue; }\n    if (Number.isInteger(v) && v <= 31) continue;\n    if (v === 2025 || v === 2026) continue;\n    if (!near(v, plain) && !near(v, pct)) bad.push(v);\n  }\n  return [...new Set(bad)];\n}\nfunction pubLabel(p) { return p.date.slice(8, 10) + '.' + p.date.slice(5, 7) + ' ' + p.platform + ' «' + p.title + '»'; }\nfunction escalationText(r, why) {\n  return '👔 PR-менеджеру — спорная рубрика (E11)\\n«' + r.name + '»: предложен статус «' + r.status + '» (' + r.reason + ').\\n' +\n    'Медианный индекс ' + r.medianIndex + ', прошлый месяц ' + (r.prevIndex ?? 'нет данных') + ', медиана ER ' + r.erMedian + '%.\\n' +\n    'Блогер: «' + why + '».\\nРекомендация эксперта: не удалять рубрику, а предложить сменить подачу. Окончательное решение за блогером.';\n}\n\nfunction median(a) { if (!a.length) return null; const s = [...a].sort((x, y) => x - y); const m = Math.floor(s.length / 2); return s.length % 2 ? s[m] : (s[m - 1] + s[m]) / 2; }\nfunction r2(x) { return Math.round(x * 100) / 100; }\nfunction computeReport(D) {\n  const reportDate = new Date(D.reportDate);\n  const pubs = D.pubs.map(p => {\n    const med = D.profileMedians[p.platform];\n    const index = r2(p.views / med);\n    const ageDays = Math.floor((reportDate - new Date(p.date)) / 86400000);\n    const er = r2((p.likes + p.comments + p.shares + p.saves) / p.views * 100);\n    const saveRate = r2(p.saves / p.views * 100);\n    const young = ageDays < 7;\n    const anomaly = index >= 3 ? 'всплеск' : (index <= 0.3 ? 'провал' : null);\n    return Object.assign({}, p, { index, er, saveRate, ageDays, young, anomaly, excluded: !!anomaly });\n  });\n  const rubrics = D.rubrics.map((r, i) => {\n    const own = pubs.filter(p => p.rubric === r.id);\n    const base = own.filter(p => !p.excluded && !p.young);\n    const idx = median(base.map(p => p.index));\n    const erMed = median(own.map(p => p.er));\n    const saveMed = median(own.map(p => p.saveRate));\n    const retMed = median(own.filter(p => p.retention != null).map(p => p.retention));\n    const above = base.filter(p => p.index > 1).length;\n    const prev = (D.prevMonth || {})[r.id];\n    let status, reason;\n    if (r.isNew || own.length < 3) { status = 'Тест'; reason = 'новая рубрика, публикаций ' + own.length + ' — мало для выводов'; }\n    else if (idx >= 1.3 && above >= Math.ceil(base.length / 2)) { status = 'Усилить'; reason = 'стабильно выше медианы'; }\n    else if (idx < 0.7 && prev != null && prev < 1) { status = 'Пауза'; reason = '2 месяца подряд ниже медианы'; }\n    else if (idx < 0.7) { status = 'Сменить подачу'; reason = 'ниже медианы первый месяц'; }\n    else { status = 'Оставить'; reason = 'на уровне медианы'; }\n    const quotaNext = status === 'Усилить' ? Math.round(r.quota * 1.5) : status === 'Пауза' ? 0 : r.quota;\n    return { i, id: r.id, name: r.name, short: r.short, count: own.length, medianIndex: idx == null ? null : r2(idx),\n      erMedian: erMed == null ? null : r2(erMed), saveMedian: saveMed == null ? null : r2(saveMed), retentionMedian: retMed == null ? null : r2(retMed),\n      above, baseCount: base.length, prevIndex: prev ?? null, status, reason, quotaNow: r.quota, quotaNext };\n  });\n  const ranked = pubs.filter(p => !p.young && !p.excluded).sort((a, b) => b.index - a.index);\n  return { month: D.month, pubs, rubrics, top: ranked.slice(0, 5).map(p => p.id), bottom: ranked.slice(-5).reverse().map(p => p.id),\n    anomalies: pubs.filter(p => p.anomaly).map(p => p.id), young: pubs.filter(p => p.young).map(p => p.id) };\n}\nfunction factsText(R, D, knowledge) {\n  const rn = Object.fromEntries(D.rubrics.map(r => [r.id, r.name]));\n  const byId = Object.fromEntries(R.pubs.map(p => [p.id, p]));\n  const fmt = p => pubLabel(p) + ' [' + rn[p.rubric] + ']: просмотры ' + p.views + ', индекс ' + p.index + ', ER ' + p.er + '%, сохранения ' + p.saveRate + '%' + (p.retention != null ? ', досматриваемость ' + p.retention + '%' : '') + ', репосты ' + p.shares + (p.young ? ' (моложе 7 дней — предварительно)' : '') + (p.anomaly ? ' (АНОМАЛИЯ: ' + p.anomaly + ', исключена из медианы)' : '');\n  const L = [];\n  L.push('ОТЧЁТ ЗА ' + D.monthLabel + '. Индекс = просмотры / медиана профиля площадки за 3 месяца (1 = как обычно; < 0.7 хуже обычного; > 1.3 лучше).');\n  L.push('Медианы профиля за 3 месяца: ' + Object.entries(D.profileMedians).map(([k, v]) => k + ' ' + v).join(', ') + '.');\n  L.push('', 'РУБРИКИ (статусы посчитаны кодом по правилам эксперта):');\n  R.rubrics.forEach(r => L.push((r.i + 1) + '. ' + r.name + ': публикаций ' + r.count + ', медианный индекс ' + r.medianIndex + ', выше медианы ' + r.above + ' из ' + r.baseCount +\n    ', медиана ER ' + r.erMedian + '%, медиана сохранений ' + r.saveMedian + '%' + (r.retentionMedian != null ? ', медиана досматриваемости ' + r.retentionMedian + '%' : '') +\n    ', индекс прошлого месяца ' + (r.prevIndex ?? 'нет данных') + '. Статус: ' + r.status + ' (' + r.reason + '). Квота ' + r.quotaNow + ' → ' + r.quotaNext + ' публ./мес.'));\n  L.push('', 'ТОП-5: ' + R.top.map(id => pubLabel(byId[id]) + ' (индекс ' + byId[id].index + ')').join('; '));\n  L.push('АНТИТОП-5: ' + R.bottom.map(id => pubLabel(byId[id]) + ' (индекс ' + byId[id].index + ')').join('; '));\n  L.push('', 'ВСЕ ПУБЛИКАЦИИ:'); R.pubs.forEach(p => L.push('- ' + fmt(p)));\n  const past = (knowledge || []).filter(k => k.month < D.month);\n  L.push('', 'БАЗА ЗНАНИЙ — прошлые выводы и решения:');\n  if (past.length) past.forEach(k => L.push('- ' + k.month + ' «' + k.name + '»: ' + k.note)); else L.push('- нет (первый цикл)');\n  return L.join('\\n');\n}\nconst DEMO = {\"data\": {\"month\": \"2026-11\", \"monthLabel\": \"ноябрь 2026\", \"reportDate\": \"2026-12-04\", \"profileMedians\": {\"Instagram\": 21000, \"TikTok\": 29000, \"VK\": 8200, \"Telegram\": 6100}, \"prevMonth\": {\"razbory\": 1.38, \"vlogi\": 1.02, \"zakulisie\": 0.62, \"sovety\": 1.04}, \"rubrics\": [{\"id\": \"razbory\", \"name\": \"Разборы составов\", \"short\": \"Разборы\", \"quota\": 6, \"isNew\": false}, {\"id\": \"vlogi\", \"name\": \"Влоги\", \"short\": \"Влоги\", \"quota\": 6, \"isNew\": false}, {\"id\": \"zakulisie\", \"name\": \"Закулисье\", \"short\": \"Закулисье\", \"quota\": 6, \"isNew\": false}, {\"id\": \"sovety\", \"name\": \"Советы по уходу\", \"short\": \"Советы\", \"quota\": 6, \"isNew\": false}, {\"id\": \"collab\", \"name\": \"Коллаборации\", \"short\": \"Коллабы\", \"quota\": 2, \"isNew\": true}], \"pubs\": [{\"id\": \"p01\", \"date\": \"2026-11-01\", \"platform\": \"Instagram\", \"format\": \"Reels\", \"rubric\": \"vlogi\", \"title\": \"Неделя из жизни блогера\", \"views\": 26900, \"views_api\": 26900, \"likes\": 1127, \"comments\": 212, \"shares\": 63, \"saves\": 196, \"retention\": 52}, {\"id\": \"p02\", \"date\": \"2026-11-02\", \"platform\": \"TikTok\", \"format\": \"Видео\", \"rubric\": \"razbory\", \"title\": \"Разбор крема за 300 ₽ и за 3000 ₽\", \"views\": 43900, \"views_api\": 43900, \"likes\": 2029, \"comments\": 257, \"shares\": 284, \"saves\": 1546, \"retention\": 36}, {\"id\": \"p03\", \"date\": \"2026-11-03\", \"platform\": \"VK\", \"format\": \"Клип\", \"rubric\": \"sovety\", \"title\": \"Как подобрать SPF под тип кожи\", \"views\": 8400, \"views_api\": 8400, \"likes\": 413, \"comments\": 40, \"shares\": 53, \"saves\": 175, \"retention\": 30}, {\"id\": \"p04\", \"date\": \"2026-11-04\", \"platform\": \"Instagram\", \"format\": \"Reels\", \"rubric\": \"vlogi\", \"title\": \"Влог с фотосессии\", \"views\": 27100, \"views_api\": 27100, \"likes\": 1221, \"comments\": 153, \"shares\": 223, \"saves\": 144, \"retention\": 55}, {\"id\": \"p06\", \"date\": \"2026-11-06\", \"platform\": \"TikTok\", \"format\": \"Видео\", \"rubric\": \"collab\", \"title\": \"Коллаба с дерматологом: мифы об акне\", \"views\": 36500, \"views_api\": 36500, \"likes\": 2053, \"comments\": 242, \"shares\": 157, \"saves\": 722, \"retention\": 36}, {\"id\": \"p07\", \"date\": \"2026-11-07\", \"platform\": \"VK\", \"format\": \"Клип\", \"rubric\": \"zakulisie\", \"title\": \"Как мы снимаем рилс за 10 минут\", \"views\": 4500, \"views_api\": 4500, \"likes\": 157, \"comments\": 21, \"shares\": 42, \"saves\": 14, \"retention\": 30}, {\"id\": \"p08\", \"date\": \"2026-11-08\", \"platform\": \"Instagram\", \"format\": \"Reels\", \"rubric\": \"sovety\", \"title\": \"Ошибка в вечернем уходе, которую делают все\", \"views\": 112400, \"views_api\": 112400, \"likes\": 4100, \"comments\": 380, \"shares\": 2900, \"saves\": 3600, \"retention\": 38}, {\"id\": \"p09\", \"date\": \"2026-11-10\", \"platform\": \"TikTok\", \"format\": \"Видео\", \"rubric\": \"collab\", \"title\": \"Коллаба с визажистом: макияж за 5 минут\", \"views\": 37300, \"views_api\": 37300, \"likes\": 1767, \"comments\": 196, \"shares\": 325, \"saves\": 725, \"retention\": 42}, {\"id\": \"p10\", \"date\": \"2026-11-11\", \"platform\": \"Telegram\", \"format\": \"Пост\", \"rubric\": \"sovety\", \"title\": \"Уход за кожей зимой\", \"views\": 6500, \"views_api\": 6500, \"likes\": 207, \"comments\": 43, \"shares\": 29, \"saves\": 186, \"retention\": null}, {\"id\": \"p05\", \"date\": \"2026-11-12\", \"platform\": \"TikTok\", \"format\": \"Видео\", \"rubric\": \"vlogi\", \"title\": \"Поездка на производство косметики\", \"views\": 8000, \"views_api\": 80000, \"likes\": 2900, \"comments\": 310, \"shares\": 700, \"saves\": 420, \"retention\": 57}, {\"id\": \"p11\", \"date\": \"2026-11-12\", \"platform\": \"Telegram\", \"format\": \"Пост\", \"rubric\": \"zakulisie\", \"title\": \"Закулисье съёмки рекламы\", \"views\": 3500, \"views_api\": 3500, \"likes\": 151, \"comments\": 23, \"shares\": 31, \"saves\": 10, \"retention\": null}, {\"id\": \"p12\", \"date\": \"2026-11-13\", \"platform\": \"VK\", \"format\": \"Клип\", \"rubric\": \"sovety\", \"title\": \"3 шага утреннего ухода\", \"views\": 9300, \"views_api\": 9300, \"likes\": 378, \"comments\": 56, \"shares\": 55, \"saves\": 216, \"retention\": 34}, {\"id\": \"p13\", \"date\": \"2026-11-14\", \"platform\": \"VK\", \"format\": \"Клип\", \"rubric\": \"zakulisie\", \"title\": \"Мой рабочий стол\", \"views\": 4000, \"views_api\": 4000, \"likes\": 149, \"comments\": 19, \"shares\": 35, \"saves\": 8, \"retention\": 27}, {\"id\": \"p14\", \"date\": \"2026-11-15\", \"platform\": \"TikTok\", \"format\": \"Видео\", \"rubric\": \"sovety\", \"title\": \"Как не пересушить кожу кислотами\", \"views\": 28100, \"views_api\": 28100, \"likes\": 1077, \"comments\": 103, \"shares\": 152, \"saves\": 793, \"retention\": 36}, {\"id\": \"p15\", \"date\": \"2026-11-16\", \"platform\": \"Telegram\", \"format\": \"Пост\", \"rubric\": \"razbory\", \"title\": \"Что на самом деле в «натуральном» шампуне\", \"views\": 10800, \"views_api\": 10800, \"likes\": 545, \"comments\": 52, \"shares\": 41, \"saves\": 283, \"retention\": null}, {\"id\": \"p16\", \"date\": \"2026-11-17\", \"platform\": \"TikTok\", \"format\": \"Видео\", \"rubric\": \"razbory\", \"title\": \"Сыворотка с ниацинамидом: состав под лупой\", \"views\": 40200, \"views_api\": 40200, \"likes\": 2000, \"comments\": 123, \"shares\": 347, \"saves\": 1114, \"retention\": 39}, {\"id\": \"p17\", \"date\": \"2026-11-18\", \"platform\": \"Telegram\", \"format\": \"Пост\", \"rubric\": \"zakulisie\", \"title\": \"Неудачные дубли месяца\", \"views\": 2900, \"views_api\": 2900, \"likes\": 123, \"comments\": 14, \"shares\": 18, \"saves\": 14, \"retention\": null}, {\"id\": \"p18\", \"date\": \"2026-11-19\", \"platform\": \"VK\", \"format\": \"Клип\", \"rubric\": \"sovety\", \"title\": \"Уход после моря\", \"views\": 8700, \"views_api\": 8700, \"likes\": 395, \"comments\": 52, \"shares\": 64, \"saves\": 181, \"retention\": 40}, {\"id\": \"p19\", \"date\": \"2026-11-20\", \"platform\": \"VK\", \"format\": \"Клип\", \"rubric\": \"zakulisie\", \"title\": \"Как я планирую контент\", \"views\": 4900, \"views_api\": 4900, \"likes\": 204, \"comments\": 24, \"shares\": 13, \"saves\": 19, \"retention\": 20}, {\"id\": \"p20\", \"date\": \"2026-11-21\", \"platform\": \"VK\", \"format\": \"Клип\", \"rubric\": \"vlogi\", \"title\": \"Мой день без телефона\", \"views\": 11200, \"views_api\": 11200, \"likes\": 553, \"comments\": 48, \"shares\": 26, \"saves\": 55, \"retention\": 49}, {\"id\": \"p21\", \"date\": \"2026-11-22\", \"platform\": \"Telegram\", \"format\": \"Пост\", \"rubric\": \"razbory\", \"title\": \"Разбор SPF из масс-маркета\", \"views\": 8000, \"views_api\": 8000, \"likes\": 276, \"comments\": 28, \"shares\": 39, \"saves\": 203, \"retention\": null}, {\"id\": \"p22\", \"date\": \"2026-11-24\", \"platform\": \"VK\", \"format\": \"Клип\", \"rubric\": \"zakulisie\", \"title\": \"Закулисье: монтаж\", \"views\": 5000, \"views_api\": 5000, \"likes\": 242, \"comments\": 18, \"shares\": 20, \"saves\": 15, \"retention\": 25}, {\"id\": \"p23\", \"date\": \"2026-11-25\", \"platform\": \"VK\", \"format\": \"Клип\", \"rubric\": \"razbory\", \"title\": \"Тоник-хит: есть ли смысл\", \"views\": 12600, \"views_api\": 12600, \"likes\": 421, \"comments\": 68, \"shares\": 123, \"saves\": 405, \"retention\": 39}, {\"id\": \"p24\", \"date\": \"2026-11-26\", \"platform\": \"Instagram\", \"format\": \"Reels\", \"rubric\": \"razbory\", \"title\": \"Патчи под глаза: маркетинг или польза\", \"views\": 28500, \"views_api\": 28500, \"likes\": 942, \"comments\": 134, \"shares\": 117, \"saves\": 1066, \"retention\": 37}, {\"id\": \"p25\", \"date\": \"2026-11-27\", \"platform\": \"VK\", \"format\": \"Клип\", \"rubric\": \"sovety\", \"title\": \"Бюджетный уход до 1000 ₽\", \"views\": 8200, \"views_api\": 8200, \"likes\": 296, \"comments\": 63, \"shares\": 40, \"saves\": 248, \"retention\": 30}, {\"id\": \"p26\", \"date\": \"2026-11-28\", \"platform\": \"TikTok\", \"format\": \"Видео\", \"rubric\": \"vlogi\", \"title\": \"Влог: переезд студии\", \"views\": 39100, \"views_api\": 39100, \"likes\": 1522, \"comments\": 242, \"shares\": 106, \"saves\": 282, \"retention\": 56}, {\"id\": \"p27\", \"date\": \"2026-11-29\", \"platform\": \"Instagram\", \"format\": \"Reels\", \"rubric\": \"razbory\", \"title\": \"Разбор детской косметики\", \"views\": 31200, \"views_api\": 31200, \"likes\": 1092, \"comments\": 214, \"shares\": 195, \"saves\": 1144, \"retention\": 40}, {\"id\": \"p28\", \"date\": \"2026-11-30\", \"platform\": \"Instagram\", \"format\": \"Reels\", \"rubric\": \"vlogi\", \"title\": \"Выходные в Питере\", \"views\": 27300, \"views_api\": 27300, \"likes\": 1321, \"comments\": 189, \"shares\": 220, \"saves\": 108, \"retention\": 51}]}, \"knowledge\": [{\"month\": \"2026-10\", \"name\": \"Разборы составов\", \"note\": \"индекс 1.38, статус «Усилить», согласовано — лучше всего заходят сравнения дешёвого и дорогого\"}, {\"month\": \"2026-10\", \"name\": \"Влоги\", \"note\": \"индекс 1.02, статус «Оставить», согласовано — досматривают, но почти не сохраняют\"}, {\"month\": \"2026-10\", \"name\": \"Закулисье\", \"note\": \"индекс 0.62, статус «Сменить подачу», блогер оставил рубрику — договорились попробовать короткие форматы\"}, {\"month\": \"2026-10\", \"name\": \"Советы по уходу\", \"note\": \"индекс 1.04, статус «Оставить», согласовано\"}]};\n\nconst m = $input.first().json;\nif (!sd.knowledge) sd.knowledge = JSON.parse(JSON.stringify(DEMO.knowledge));\nsd.data = JSON.parse(JSON.stringify(DEMO.data));\nconst R = computeReport(sd.data);\nconst facts = factsText(R, sd.data, sd.knowledge);\nsd.cycle = { month: sd.data.month, monthLabel: sd.data.monthLabel, stage: 'analysis', round: 0, report: R, facts, decisions: {}, startedAt: Date.now(), fixes: 0, disputes: 0, questions: 0 };\nlog('B1–B13', 'данные проверены, отчёт рассчитан: ' + R.pubs.length + ' публикаций, ' + R.anomalies.length + ' аномалии');\nconst prompt = \"Ты — ИИ-аналитик ежемесячного отчёта по статистике блогера (помощник PR-менеджера).\\nЦифры бери ТОЛЬКО из данных ниже и пиши их ровно так, как в данных. Ничего не пересчитывай и не придумывай.\\nСтатусы рубрик уже посчитал код — не меняй их, а объясняй.\\nПравила эксперта (PR-менеджера):\\n1. Один вирусный ролик не делает рубрику успешной — смотри, стабильно ли рубрика выше медианы.\\n2. Всплеск из-за чужого репоста или посева не говорит о качестве рубрики. Аномалии уже исключены из медианы — предложи возможную причину как гипотезу.\\n3. У публикаций моложе 7 дней охват ещё растёт — не называй их провалом.\\n4. Пауза — если рубрика 2 месяца подряд ниже медианы. Если блогер захочет оставить слабую рубрику — предлагать сменить подачу, а не удалять.\\n5. Досматривают, но не сохраняют — интересно, но не полезно (дело в идее). Сохраняют, но не досматривают — полезно, но затянуто (дело в подаче).\\n6. Блогеру — коротко: чего делать больше, что убрать. Цифры — только как подтверждение.\\nИспользуй базу знаний прошлых выводов: если рубрика повторяет прошлую проблему — скажи об этом.\" + '\\n\\n' + facts + '\\n\\nЗАДАНИЕ: по каждой рубрике дай вывод (почему такой статус, что делать), 2–4 гипотезы «идея или подача», объяснение каждой аномалии (как гипотезу) и короткую сводку для блогера (до 600 символов, на «ты», дружелюбно). В checks честно отметь сомнительные места (warn).';\nreturn [{ json: { chatId: m.chatId, prompt } }];\n"
+      },
+      "id": "6727d855-7d40-4d84-9420-b128c8f054db",
+      "name": "B1–B13 Расчёт отчёта (код)",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        700,
+        120
+      ]
+    },
+    {
+      "parameters": {
+        "promptType": "define",
+        "text": "={{ $json.prompt }}",
+        "hasOutputParser": true
+      },
+      "id": "e96b7515-eb7d-4469-9ab8-de01278b221d",
+      "name": "C6–C12 ИИ-аналитик",
+      "type": "@n8n/n8n-nodes-langchain.chainLlm",
+      "typeVersion": 1.4,
+      "position": [
+        940,
+        120
+      ],
+      "retryOnFail": true,
+      "maxTries": 3,
+      "waitBetweenTries": 3000,
+      "onError": "continueErrorOutput"
+    },
+    {
+      "parameters": {
+        "model": {
+          "__rl": true,
+          "value": "anthropic/claude-sonnet-5.5",
+          "mode": "list",
+          "cachedResultName": "anthropic/claude-sonnet-5.5"
+        },
+        "options": {
+          "temperature": 0.2
+        }
+      },
+      "id": "87850178-7181-47ee-ba2a-26b6dc6ebcfb",
+      "name": "C10 Модель аналитика",
+      "type": "@n8n/n8n-nodes-langchain.lmChatOpenAi",
+      "typeVersion": 1.2,
+      "position": [
+        900,
+        320
+      ]
+    },
+    {
+      "parameters": {
+        "schemaType": "manual",
+        "inputSchema": "{\n  \"type\": \"object\",\n  \"properties\": {\n    \"conclusions\": {\n      \"type\": \"array\",\n      \"description\": \"по одному выводу на каждую рубрику\",\n      \"items\": {\n        \"type\": \"object\",\n        \"properties\": {\n          \"rubric\": {\n            \"type\": \"string\",\n            \"description\": \"короткое название рубрики\"\n          },\n          \"text\": {\n            \"type\": \"string\"\n          }\n        },\n        \"required\": [\n          \"rubric\",\n          \"text\"\n        ]\n      }\n    },\n    \"hypotheses\": {\n      \"type\": \"array\",\n      \"items\": {\n        \"type\": \"object\",\n        \"properties\": {\n          \"text\": {\n            \"type\": \"string\",\n            \"description\": \"гипотеза «идея или подача»\"\n          },\n          \"confidence\": {\n            \"type\": \"string\",\n            \"enum\": [\n              \"высокая\",\n              \"средняя\",\n              \"низкая\"\n            ]\n          }\n        },\n        \"required\": [\n          \"text\",\n          \"confidence\"\n        ]\n      }\n    },\n    \"anomalies\": {\n      \"type\": \"array\",\n      \"items\": {\n        \"type\": \"object\",\n        \"properties\": {\n          \"publication\": {\n            \"type\": \"string\"\n          },\n          \"explanation\": {\n            \"type\": \"string\"\n          }\n        },\n        \"required\": [\n          \"publication\",\n          \"explanation\"\n        ]\n      }\n    },\n    \"blogger_summary\": {\n      \"type\": \"string\",\n      \"description\": \"сводка для блогера до 600 символов\"\n    },\n    \"checks\": {\n      \"type\": \"array\",\n      \"items\": {\n        \"type\": \"object\",\n        \"properties\": {\n          \"item\": {\n            \"type\": \"string\"\n          },\n          \"status\": {\n            \"type\": \"string\",\n            \"enum\": [\n              \"ok\",\n              \"warn\"\n            ]\n          },\n          \"note\": {\n            \"type\": \"string\"\n          }\n        },\n        \"required\": [\n          \"item\",\n          \"status\",\n          \"note\"\n        ]\n      }\n    }\n  },\n  \"required\": [\n    \"conclusions\",\n    \"hypotheses\",\n    \"anomalies\",\n    \"blogger_summary\",\n    \"checks\"\n  ]\n}"
+      },
+      "id": "7d0286a6-0495-4e0a-ac1d-80a99abcae8a",
+      "name": "C11 Схема выводов",
+      "type": "@n8n/n8n-nodes-langchain.outputParserStructured",
+      "typeVersion": 1.2,
+      "position": [
+        1060,
+        320
+      ]
+    },
+    {
+      "parameters": {
+        "jsCode": "const sd = $getWorkflowStaticData('global');\nsd.roles = sd.roles || {}; sd.chats = sd.chats || {}; sd.log = sd.log || [];\nfunction log(step, event) { sd.log.push({ t: new Date().toISOString(), step, event }); if (sd.log.length > 200) sd.log.shift(); }\nfunction msgs(list) { return list.filter(m => m && m.chatId && m.text).map(m => ({ json: Object.assign({ next: 'send' }, m, { text: String(m.text).slice(0, 4000) }) })); }\nfunction nums(t) {\n  const out = []; const re = /\\d+(?:[ \\u00a0]\\d{3})*(?:[.,]\\d+)?(\\s?%)?/g; let m;\n  while ((m = re.exec(String(t)))) { const v = parseFloat(m[0].replace(/%/, '').replace(/[ \\u00a0]/g, '').replace(',', '.')); if (!isNaN(v)) out.push({ v, pct: !!m[1] }); }\n  return out;\n}\nfunction unknownNumbers(text, facts) {\n  const allowed = nums(facts);\n  const pct = allowed.filter(a => a.pct).map(a => a.v);\n  const plain = allowed.filter(a => !a.pct).map(a => a.v);\n  for (const a of plain.slice()) if (a >= 1000) { plain.push(Math.round(a / 100) / 10); plain.push(Math.round(a / 1000)); }\n  const near = (n, pool) => pool.some(b => Math.abs(n - b) <= (Number.isInteger(n) ? 0.5 : 0.051) + 0.02 * Math.abs(b));\n  const bad = [];\n  for (const { v, pct: isPct } of nums(text)) {\n    if (isPct) { if (!near(v, pct)) bad.push(v + '%'); continue; }\n    if (Number.isInteger(v) && v <= 31) continue;\n    if (v === 2025 || v === 2026) continue;\n    if (!near(v, plain) && !near(v, pct)) bad.push(v);\n  }\n  return [...new Set(bad)];\n}\nfunction pubLabel(p) { return p.date.slice(8, 10) + '.' + p.date.slice(5, 7) + ' ' + p.platform + ' «' + p.title + '»'; }\nfunction escalationText(r, why) {\n  return '👔 PR-менеджеру — спорная рубрика (E11)\\n«' + r.name + '»: предложен статус «' + r.status + '» (' + r.reason + ').\\n' +\n    'Медианный индекс ' + r.medianIndex + ', прошлый месяц ' + (r.prevIndex ?? 'нет данных') + ', медиана ER ' + r.erMedian + '%.\\n' +\n    'Блогер: «' + why + '».\\nРекомендация эксперта: не удалять рубрику, а предложить сменить подачу. Окончательное решение за блогером.';\n}\n\nconst m = $('R1 Разбор сообщения и роль').first().json;\nconst err = $input.first().json.error || $input.first().json;\nlog('ERR', 'сбой ИИ-шага: ' + JSON.stringify(err).slice(0, 200));\nconst list = [{ chatId: m.chatId, text: '⚠️ Не получилось обработать запрос: сервис ИИ не ответил после 3 попыток. Попробуйте ещё раз через минуту' + (m.route === 'report' || m.route === 'pr_comment' ? ' (/retry — пересобрать отчёт).' : '.') }];\nif (sd.chats.pr && sd.chats.pr !== m.chatId) list.push({ chatId: sd.chats.pr, text: '👔 PR-менеджеру: сбой ИИ-шага на этапе «' + m.route + '». Проверьте журнал выполнений n8n.' });\nreturn msgs(list);\n"
+      },
+      "id": "e9b607e2-4290-419e-8537-0cd40251dcd6",
+      "name": "ERR0 Сбой ИИ-шага",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        1240,
+        -160
+      ]
+    },
+    {
+      "parameters": {
+        "jsCode": "const sd = $getWorkflowStaticData('global');\nsd.roles = sd.roles || {}; sd.chats = sd.chats || {}; sd.log = sd.log || [];\nfunction log(step, event) { sd.log.push({ t: new Date().toISOString(), step, event }); if (sd.log.length > 200) sd.log.shift(); }\nfunction msgs(list) { return list.filter(m => m && m.chatId && m.text).map(m => ({ json: Object.assign({ next: 'send' }, m, { text: String(m.text).slice(0, 4000) }) })); }\nfunction nums(t) {\n  const out = []; const re = /\\d+(?:[ \\u00a0]\\d{3})*(?:[.,]\\d+)?(\\s?%)?/g; let m;\n  while ((m = re.exec(String(t)))) { const v = parseFloat(m[0].replace(/%/, '').replace(/[ \\u00a0]/g, '').replace(',', '.')); if (!isNaN(v)) out.push({ v, pct: !!m[1] }); }\n  return out;\n}\nfunction unknownNumbers(text, facts) {\n  const allowed = nums(facts);\n  const pct = allowed.filter(a => a.pct).map(a => a.v);\n  const plain = allowed.filter(a => !a.pct).map(a => a.v);\n  for (const a of plain.slice()) if (a >= 1000) { plain.push(Math.round(a / 100) / 10); plain.push(Math.round(a / 1000)); }\n  const near = (n, pool) => pool.some(b => Math.abs(n - b) <= (Number.isInteger(n) ? 0.5 : 0.051) + 0.02 * Math.abs(b));\n  const bad = [];\n  for (const { v, pct: isPct } of nums(text)) {\n    if (isPct) { if (!near(v, pct)) bad.push(v + '%'); continue; }\n    if (Number.isInteger(v) && v <= 31) continue;\n    if (v === 2025 || v === 2026) continue;\n    if (!near(v, plain) && !near(v, pct)) bad.push(v);\n  }\n  return [...new Set(bad)];\n}\nfunction pubLabel(p) { return p.date.slice(8, 10) + '.' + p.date.slice(5, 7) + ' ' + p.platform + ' «' + p.title + '»'; }\nfunction escalationText(r, why) {\n  return '👔 PR-менеджеру — спорная рубрика (E11)\\n«' + r.name + '»: предложен статус «' + r.status + '» (' + r.reason + ').\\n' +\n    'Медианный индекс ' + r.medianIndex + ', прошлый месяц ' + (r.prevIndex ?? 'нет данных') + ', медиана ER ' + r.erMedian + '%.\\n' +\n    'Блогер: «' + why + '».\\nРекомендация эксперта: не удалять рубрику, а предложить сменить подачу. Окончательное решение за блогером.';\n}\n\nconst out = $input.first().json.output || {};\nconst c = sd.cycle;\nif (c.stage === 'pr_comment') c.round = (c.round || 0) + 1;\nc.draft = out;\nconst allText = JSON.stringify([out.conclusions, out.hypotheses, out.anomalies, out.blogger_summary]);\nconst unknown = unknownNumbers(allText, c.facts);\nconst covered = c.report.rubrics.filter(r => (out.conclusions || []).some(x => String(x.rubric || '').toLowerCase().includes(r.short.toLowerCase()) || String(x.text || '').includes(r.name)));\nconst missing = c.report.rubrics.filter(r => !covered.includes(r)).map(r => r.name);\nc.qa = { unknown, missing };\nc.stage = 'pr_review';\nlog('QA', 'контролёр: незнакомых цифр ' + unknown.length + ', рубрик без вывода ' + missing.length);\nconst R = c.report; const byId = Object.fromEntries(R.pubs.map(p => [p.id, p]));\nconst L = [];\nL.push('👔 PR-менеджеру — пакет на проверку (D1). Отчёт за ' + c.monthLabel + (c.round ? ', доработка ' + c.round + ' из 2' : ''));\nL.push('', '📊 Статусы рубрик (расчёт кодом):');\nR.rubrics.forEach(r => L.push((r.i + 1) + '. ' + r.name + ' — ' + r.status + ' (индекс ' + r.medianIndex + ', ' + r.count + ' публ.), квота ' + r.quotaNow + ' → ' + r.quotaNext));\nif (R.anomalies.length) L.push('', '⚡ Аномалии (исключены из медианы): ' + R.anomalies.map(id => pubLabel(byId[id]) + ' — ' + byId[id].anomaly + ', индекс ' + byId[id].index).join('; '));\nL.push('', '🛡 Контролёр (QA): ' + (unknown.length ? '⚠️ цифры не найдены в отчёте: ' + unknown.join(', ') + ' — проверьте или отправьте на доработку.' : 'все цифры сверены с отчётом ✅') + (missing.length ? ' ⚠️ Нет вывода по рубрикам: ' + missing.join(', ') + '.' : ''));\nconst warns = (out.checks || []).filter(x => x.status === 'warn');\nif (warns.length) L.push('Самопроверка аналитика: ' + warns.map(w => w.item + ' — ' + w.note).join('; '));\nL.push('', '✉️ Сводка для блогера:', out.blogger_summary || '—');\n// Telegram принимает не больше 4096 символов в сообщении, поэтому пакет уходит несколькими сообщениями:\n// 1) статусы, контролёр, сводка; 2+) выводы, гипотезы, аномалии. Кнопки — на последнем сообщении (нода D1).\nconst B = ['🧠 Выводы ИИ-аналитика:'];\n(out.conclusions || []).forEach(x => B.push('• ' + x.rubric + ': ' + x.text));\nif (!(out.conclusions || []).length) B.push('—');\nif ((out.hypotheses || []).length) { B.push('', '💡 Гипотезы:'); out.hypotheses.forEach(h => B.push('• ' + h.text + ' (уверенность: ' + h.confidence + ')')); }\nif ((out.anomalies || []).length) { B.push('', '🔎 Объяснение аномалий:'); out.anomalies.forEach(a => B.push('• ' + a.publication + ': ' + a.explanation)); }\nB.push('', 'Решение по пакету — кнопками ниже. Комментарий для доработки можно написать после «✏️ На доработку».');\nconst MAX = 3800;\nfunction chunks(lines) {\n  const res = []; let cur = '';\n  for (const line0 of lines) {\n    let line = line0;\n    while (line.length > MAX) { if (cur) { res.push(cur); cur = ''; } res.push(line.slice(0, MAX)); line = line.slice(MAX); }\n    if (cur && (cur + '\\n' + line).length > MAX) { res.push(cur); cur = line; } else cur = cur ? cur + '\\n' + line : line;\n  }\n  if (cur) res.push(cur);\n  return res;\n}\nconst parts = chunks(L).concat(chunks(B));\nif (parts.length > 1) parts[parts.length - 1] = '(продолжение пакета ' + parts.length + '/' + parts.length + ')\\n' + parts[parts.length - 1];\nconst chatId = sd.chats.pr || $('R1 Разбор сообщения и роль').first().json.chatId;\nc.pkgLast = parts.pop();\n// все части, кроме последней, отправляет нода «D1 Пакет: первые части»; последнюю с кнопками — D1\nreturn parts.map(text => ({ json: { chatId, text } }));\n"
+      },
+      "id": "9c3acb86-e54b-4b88-9c11-1e44aef9d0b9",
+      "name": "QA1 Контролёр цифр и пакет для PR",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        1300,
+        120
+      ]
+    },
+    {
+      "parameters": {
+        "chatId": "={{ $json.chatId }}",
+        "text": "={{ $json.text }}",
+        "additionalFields": {
+          "appendAttribution": false
+        }
+      },
+      "id": "92c26c86-c122-4359-aaf7-30486345704c",
+      "name": "D1 Пакет: первые части",
+      "type": "n8n-nodes-base.telegram",
+      "typeVersion": 1.2,
+      "position": [
+        1520,
+        120
+      ],
+      "retryOnFail": true,
+      "maxTries": 3,
+      "waitBetweenTries": 3000,
+      "webhookId": "823d0076-1c8b-4903-8a5f-4453c9e633bd"
+    },
+    {
+      "parameters": {
+        "jsCode": "const sd = $getWorkflowStaticData('global');\n// последняя часть пакета PR — уйдёт с кнопками «Утвердить / На доработку»\nconst c = sd.cycle;\nconst chatId = $input.first().json.result?.chat?.id || sd.chats.pr;\nreturn [{ json: { chatId, text: (c && c.pkgLast) || '—' } }];\n"
+      },
+      "id": "cc5f1248-3fcc-424f-8f49-e6aafc0e4139",
+      "name": "D1 Последняя часть пакета",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        1740,
+        120
+      ]
+    },
+    {
+      "parameters": {
+        "chatId": "={{ $json.chatId }}",
+        "text": "={{ $json.text }}",
+        "additionalFields": {
+          "appendAttribution": false
+        },
+        "replyMarkup": "inlineKeyboard",
+        "inlineKeyboard": {
+          "rows": [
+            {
+              "row": {
+                "buttons": [
+                  {
+                    "text": "✅ Утвердить",
+                    "additionalFields": {
+                      "callback_data": "pr:approve"
+                    }
+                  },
+                  {
+                    "text": "✏️ На доработку",
+                    "additionalFields": {
+                      "callback_data": "pr:revise"
+                    }
+                  }
+                ]
+              }
+            }
+          ]
+        }
+      },
+      "id": "d48552fb-0666-4f74-b946-b593ece856bf",
+      "name": "D1 Пакет на проверку PR",
+      "type": "n8n-nodes-base.telegram",
+      "typeVersion": 1.2,
+      "position": [
+        1960,
+        120
+      ],
+      "retryOnFail": true,
+      "maxTries": 3,
+      "waitBetweenTries": 3000,
+      "webhookId": "608ee2aa-c72a-40fb-9113-29900c23198f"
+    },
+    {
+      "parameters": {
+        "jsCode": "const sd = $getWorkflowStaticData('global');\nsd.roles = sd.roles || {}; sd.chats = sd.chats || {}; sd.log = sd.log || [];\nfunction log(step, event) { sd.log.push({ t: new Date().toISOString(), step, event }); if (sd.log.length > 200) sd.log.shift(); }\nfunction msgs(list) { return list.filter(m => m && m.chatId && m.text).map(m => ({ json: Object.assign({ next: 'send' }, m, { text: String(m.text).slice(0, 4000) }) })); }\nfunction nums(t) {\n  const out = []; const re = /\\d+(?:[ \\u00a0]\\d{3})*(?:[.,]\\d+)?(\\s?%)?/g; let m;\n  while ((m = re.exec(String(t)))) { const v = parseFloat(m[0].replace(/%/, '').replace(/[ \\u00a0]/g, '').replace(',', '.')); if (!isNaN(v)) out.push({ v, pct: !!m[1] }); }\n  return out;\n}\nfunction unknownNumbers(text, facts) {\n  const allowed = nums(facts);\n  const pct = allowed.filter(a => a.pct).map(a => a.v);\n  const plain = allowed.filter(a => !a.pct).map(a => a.v);\n  for (const a of plain.slice()) if (a >= 1000) { plain.push(Math.round(a / 100) / 10); plain.push(Math.round(a / 1000)); }\n  const near = (n, pool) => pool.some(b => Math.abs(n - b) <= (Number.isInteger(n) ? 0.5 : 0.051) + 0.02 * Math.abs(b));\n  const bad = [];\n  for (const { v, pct: isPct } of nums(text)) {\n    if (isPct) { if (!near(v, pct)) bad.push(v + '%'); continue; }\n    if (Number.isInteger(v) && v <= 31) continue;\n    if (v === 2025 || v === 2026) continue;\n    if (!near(v, plain) && !near(v, pct)) bad.push(v);\n  }\n  return [...new Set(bad)];\n}\nfunction pubLabel(p) { return p.date.slice(8, 10) + '.' + p.date.slice(5, 7) + ' ' + p.platform + ' «' + p.title + '»'; }\nfunction escalationText(r, why) {\n  return '👔 PR-менеджеру — спорная рубрика (E11)\\n«' + r.name + '»: предложен статус «' + r.status + '» (' + r.reason + ').\\n' +\n    'Медианный индекс ' + r.medianIndex + ', прошлый месяц ' + (r.prevIndex ?? 'нет данных') + ', медиана ER ' + r.erMedian + '%.\\n' +\n    'Блогер: «' + why + '».\\nРекомендация эксперта: не удалять рубрику, а предложить сменить подачу. Окончательное решение за блогером.';\n}\n\nconst m = $input.first().json; const c = sd.cycle;\nconst one = (text) => [{ json: { action: 'other', chatId: m.chatId, text } }];\nif (!c || !c.draft) return one('Нет отчёта на проверке. Запустите /report.');\nif (c.stage !== 'pr_review') return one('Этот пакет уже обработан (сейчас: ' + c.stage + '). /status — подробности.');\nif (m.cb === 'pr:approve') {\n  if (!sd.chats.blogger) return one('Не назначен блогер: в чате блогера отправьте /role blogger (или здесь /role demo), затем снова нажмите «Утвердить».');\n  c.stage = 'blogger'; c.decisions = {}; c.sentAt = Date.now(); c.lastBloggerAt = null; c.reminders = 0;\n  log('D4', 'PR утвердил выводы, сводка отправлена блогеру');\n  const R = c.report;\n  const lines = R.rubrics.map(r => (r.i + 1) + '. ' + r.name + ' — ' + r.status);\n  const text = '🎙 Блогеру — итоги ' + c.monthLabel + ' (E1)\\n\\n' + (c.draft.blogger_summary || '') + '\\n\\nПредложения по рубрикам:\\n' + lines.join('\\n') +\n    '\\n\\nНажми решение по каждой рубрике. Если есть вопрос или видишь ошибку в цифрах — просто напиши.';\n  return [\n    { json: { action: 'approve', chatId: sd.chats.blogger, text: text.slice(0, 4000), b: R.rubrics.map(r => r.short) } },\n    { json: { action: 'other', chatId: m.chatId, text: '✅ Выводы утверждены и отправлены блогеру. Сообщу о решениях и спорных моментах.' } },\n  ];\n}\nif (m.cb === 'pr:revise') {\n  if ((c.round || 0) >= 2) return one('Лимит доработок (2 круга) исчерпан. Поправьте формулировки вручную или нажмите «Утвердить».');\n  c.stage = 'pr_comment'; log('D4', 'PR вернул на доработку');\n  return one('✏️ Напишите одним сообщением, что поправить в выводах или сводке для блогера.');\n}\nreturn one('Неизвестная кнопка.');\n"
+      },
+      "id": "7a8b3c92-b9dd-4122-ad9e-6e4d22161f8d",
+      "name": "D4 Решение PR",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        700,
+        460
+      ]
+    },
+    {
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "loose"
+          },
+          "conditions": [
+            {
+              "id": "f7fc2000-fd91-4de8-a166-624367a9da56",
+              "leftValue": "={{ $json.action }}",
+              "rightValue": "approve",
+              "operator": {
+                "type": "string",
+                "operation": "equals"
+              }
+            }
+          ],
+          "combinator": "and"
+        },
+        "options": {}
+      },
+      "id": "a2f1d215-f0e0-4bc9-862a-5a7fd361904b",
+      "name": "D4 Утвердил?",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2,
+      "position": [
+        920,
+        460
+      ]
+    },
+    {
+      "parameters": {
+        "chatId": "={{ $json.chatId }}",
+        "text": "={{ $json.text }}",
+        "additionalFields": {
+          "appendAttribution": false
+        },
+        "replyMarkup": "inlineKeyboard",
+        "inlineKeyboard": {
+          "rows": [
+            {
+              "row": {
+                "buttons": [
+                  {
+                    "text": "={{ '✅ ' + $json.b[0] }}",
+                    "additionalFields": {
+                      "callback_data": "rub:0:ok"
+                    }
+                  },
+                  {
+                    "text": "✋ Обсудить",
+                    "additionalFields": {
+                      "callback_data": "rub:0:no"
+                    }
+                  }
+                ]
+              }
+            },
+            {
+              "row": {
+                "buttons": [
+                  {
+                    "text": "={{ '✅ ' + $json.b[1] }}",
+                    "additionalFields": {
+                      "callback_data": "rub:1:ok"
+                    }
+                  },
+                  {
+                    "text": "✋ Обсудить",
+                    "additionalFields": {
+                      "callback_data": "rub:1:no"
+                    }
+                  }
+                ]
+              }
+            },
+            {
+              "row": {
+                "buttons": [
+                  {
+                    "text": "={{ '✅ ' + $json.b[2] }}",
+                    "additionalFields": {
+                      "callback_data": "rub:2:ok"
+                    }
+                  },
+                  {
+                    "text": "✋ Обсудить",
+                    "additionalFields": {
+                      "callback_data": "rub:2:no"
+                    }
+                  }
+                ]
+              }
+            },
+            {
+              "row": {
+                "buttons": [
+                  {
+                    "text": "={{ '✅ ' + $json.b[3] }}",
+                    "additionalFields": {
+                      "callback_data": "rub:3:ok"
+                    }
+                  },
+                  {
+                    "text": "✋ Обсудить",
+                    "additionalFields": {
+                      "callback_data": "rub:3:no"
+                    }
+                  }
+                ]
+              }
+            },
+            {
+              "row": {
+                "buttons": [
+                  {
+                    "text": "={{ '✅ ' + $json.b[4] }}",
+                    "additionalFields": {
+                      "callback_data": "rub:4:ok"
+                    }
+                  },
+                  {
+                    "text": "✋ Обсудить",
+                    "additionalFields": {
+                      "callback_data": "rub:4:no"
+                    }
+                  }
+                ]
+              }
+            }
+          ]
+        }
+      },
+      "id": "1a314b4b-fbb8-484e-a024-b25129b7f968",
+      "name": "E1 Сводка блогеру с кнопками",
+      "type": "n8n-nodes-base.telegram",
+      "typeVersion": 1.2,
+      "position": [
+        1160,
+        440
+      ],
+      "retryOnFail": true,
+      "maxTries": 3,
+      "waitBetweenTries": 3000,
+      "webhookId": "886114b9-0f71-4c55-951f-78bba16bfa69"
+    },
+    {
+      "parameters": {
+        "jsCode": "const sd = $getWorkflowStaticData('global');\nsd.roles = sd.roles || {}; sd.chats = sd.chats || {}; sd.log = sd.log || [];\nfunction log(step, event) { sd.log.push({ t: new Date().toISOString(), step, event }); if (sd.log.length > 200) sd.log.shift(); }\nfunction msgs(list) { return list.filter(m => m && m.chatId && m.text).map(m => ({ json: Object.assign({ next: 'send' }, m, { text: String(m.text).slice(0, 4000) }) })); }\nfunction nums(t) {\n  const out = []; const re = /\\d+(?:[ \\u00a0]\\d{3})*(?:[.,]\\d+)?(\\s?%)?/g; let m;\n  while ((m = re.exec(String(t)))) { const v = parseFloat(m[0].replace(/%/, '').replace(/[ \\u00a0]/g, '').replace(',', '.')); if (!isNaN(v)) out.push({ v, pct: !!m[1] }); }\n  return out;\n}\nfunction unknownNumbers(text, facts) {\n  const allowed = nums(facts);\n  const pct = allowed.filter(a => a.pct).map(a => a.v);\n  const plain = allowed.filter(a => !a.pct).map(a => a.v);\n  for (const a of plain.slice()) if (a >= 1000) { plain.push(Math.round(a / 100) / 10); plain.push(Math.round(a / 1000)); }\n  const near = (n, pool) => pool.some(b => Math.abs(n - b) <= (Number.isInteger(n) ? 0.5 : 0.051) + 0.02 * Math.abs(b));\n  const bad = [];\n  for (const { v, pct: isPct } of nums(text)) {\n    if (isPct) { if (!near(v, pct)) bad.push(v + '%'); continue; }\n    if (Number.isInteger(v) && v <= 31) continue;\n    if (v === 2025 || v === 2026) continue;\n    if (!near(v, plain) && !near(v, pct)) bad.push(v);\n  }\n  return [...new Set(bad)];\n}\nfunction pubLabel(p) { return p.date.slice(8, 10) + '.' + p.date.slice(5, 7) + ' ' + p.platform + ' «' + p.title + '»'; }\nfunction escalationText(r, why) {\n  return '👔 PR-менеджеру — спорная рубрика (E11)\\n«' + r.name + '»: предложен статус «' + r.status + '» (' + r.reason + ').\\n' +\n    'Медианный индекс ' + r.medianIndex + ', прошлый месяц ' + (r.prevIndex ?? 'нет данных') + ', медиана ER ' + r.erMedian + '%.\\n' +\n    'Блогер: «' + why + '».\\nРекомендация эксперта: не удалять рубрику, а предложить сменить подачу. Окончательное решение за блогером.';\n}\n\nconst m = $input.first().json; const c = sd.cycle;\nconst prompt = \"Ты — ИИ-аналитик ежемесячного отчёта по статистике блогера (помощник PR-менеджера).\\nЦифры бери ТОЛЬКО из данных ниже и пиши их ровно так, как в данных. Ничего не пересчитывай и не придумывай.\\nСтатусы рубрик уже посчитал код — не меняй их, а объясняй.\\nПравила эксперта (PR-менеджера):\\n1. Один вирусный ролик не делает рубрику успешной — смотри, стабильно ли рубрика выше медианы.\\n2. Всплеск из-за чужого репоста или посева не говорит о качестве рубрики. Аномалии уже исключены из медианы — предложи возможную причину как гипотезу.\\n3. У публикаций моложе 7 дней охват ещё растёт — не называй их провалом.\\n4. Пауза — если рубрика 2 месяца подряд ниже медианы. Если блогер захочет оставить слабую рубрику — предлагать сменить подачу, а не удалять.\\n5. Досматривают, но не сохраняют — интересно, но не полезно (дело в идее). Сохраняют, но не досматривают — полезно, но затянуто (дело в подаче).\\n6. Блогеру — коротко: чего делать больше, что убрать. Цифры — только как подтверждение.\\nИспользуй базу знаний прошлых выводов: если рубрика повторяет прошлую проблему — скажи об этом.\" + '\\n\\n' + c.facts + '\\n\\nТЕКУЩИЙ ЧЕРНОВИК (JSON):\\n' + JSON.stringify(c.draft) +\n  '\\n\\nКОММЕНТАРИЙ PR-МЕНЕДЖЕРА: ' + m.text + '\\n\\nЗАДАНИЕ: внеси только запрошенные правки, остальное сохрани как есть. Верни полный черновик в том же формате.';\nlog('D5', 'комментарий PR: ' + m.text.slice(0, 100));\nreturn [{ json: { chatId: m.chatId, prompt } }];\n"
+      },
+      "id": "378004f0-1bc3-412e-b46d-d845b45a2937",
+      "name": "D5 Подготовка правки",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        700,
+        700
+      ]
+    },
+    {
+      "parameters": {
+        "promptType": "define",
+        "text": "={{ $json.prompt }}",
+        "hasOutputParser": true
+      },
+      "id": "532eb68e-3bbf-498b-a399-803b4083e162",
+      "name": "D6 Доработка выводов",
+      "type": "@n8n/n8n-nodes-langchain.chainLlm",
+      "typeVersion": 1.4,
+      "position": [
+        940,
+        700
+      ],
+      "retryOnFail": true,
+      "maxTries": 3,
+      "waitBetweenTries": 3000,
+      "onError": "continueErrorOutput"
+    },
+    {
+      "parameters": {
+        "model": {
+          "__rl": true,
+          "value": "anthropic/claude-haiku-5.5",
+          "mode": "list",
+          "cachedResultName": "anthropic/claude-haiku-5.5"
+        },
+        "options": {
+          "temperature": 0.2
+        }
+      },
+      "id": "4f35de07-065c-4016-ba6d-a8e1f8273234",
+      "name": "D6 Модель доработки",
+      "type": "@n8n/n8n-nodes-langchain.lmChatOpenAi",
+      "typeVersion": 1.2,
+      "position": [
+        900,
+        880
+      ]
+    },
+    {
+      "parameters": {
+        "schemaType": "manual",
+        "inputSchema": "{\n  \"type\": \"object\",\n  \"properties\": {\n    \"conclusions\": {\n      \"type\": \"array\",\n      \"description\": \"по одному выводу на каждую рубрику\",\n      \"items\": {\n        \"type\": \"object\",\n        \"properties\": {\n          \"rubric\": {\n            \"type\": \"string\",\n            \"description\": \"короткое название рубрики\"\n          },\n          \"text\": {\n            \"type\": \"string\"\n          }\n        },\n        \"required\": [\n          \"rubric\",\n          \"text\"\n        ]\n      }\n    },\n    \"hypotheses\": {\n      \"type\": \"array\",\n      \"items\": {\n        \"type\": \"object\",\n        \"properties\": {\n          \"text\": {\n            \"type\": \"string\",\n            \"description\": \"гипотеза «идея или подача»\"\n          },\n          \"confidence\": {\n            \"type\": \"string\",\n            \"enum\": [\n              \"высокая\",\n              \"средняя\",\n              \"низкая\"\n            ]\n          }\n        },\n        \"required\": [\n          \"text\",\n          \"confidence\"\n        ]\n      }\n    },\n    \"anomalies\": {\n      \"type\": \"array\",\n      \"items\": {\n        \"type\": \"object\",\n        \"properties\": {\n          \"publication\": {\n            \"type\": \"string\"\n          },\n          \"explanation\": {\n            \"type\": \"string\"\n          }\n        },\n        \"required\": [\n          \"publication\",\n          \"explanation\"\n        ]\n      }\n    },\n    \"blogger_summary\": {\n      \"type\": \"string\",\n      \"description\": \"сводка для блогера до 600 символов\"\n    },\n    \"checks\": {\n      \"type\": \"array\",\n      \"items\": {\n        \"type\": \"object\",\n        \"properties\": {\n          \"item\": {\n            \"type\": \"string\"\n          },\n          \"status\": {\n            \"type\": \"string\",\n            \"enum\": [\n              \"ok\",\n              \"warn\"\n            ]\n          },\n          \"note\": {\n            \"type\": \"string\"\n          }\n        },\n        \"required\": [\n          \"item\",\n          \"status\",\n          \"note\"\n        ]\n      }\n    }\n  },\n  \"required\": [\n    \"conclusions\",\n    \"hypotheses\",\n    \"anomalies\",\n    \"blogger_summary\",\n    \"checks\"\n  ]\n}"
+      },
+      "id": "2bdeee81-cc58-469d-b264-f58cb9531963",
+      "name": "D6 Схема выводов",
+      "type": "@n8n/n8n-nodes-langchain.outputParserStructured",
+      "typeVersion": 1.2,
+      "position": [
+        1060,
+        880
+      ]
+    },
+    {
+      "parameters": {
+        "jsCode": "const sd = $getWorkflowStaticData('global');\nsd.roles = sd.roles || {}; sd.chats = sd.chats || {}; sd.log = sd.log || [];\nfunction log(step, event) { sd.log.push({ t: new Date().toISOString(), step, event }); if (sd.log.length > 200) sd.log.shift(); }\nfunction msgs(list) { return list.filter(m => m && m.chatId && m.text).map(m => ({ json: Object.assign({ next: 'send' }, m, { text: String(m.text).slice(0, 4000) }) })); }\nfunction nums(t) {\n  const out = []; const re = /\\d+(?:[ \\u00a0]\\d{3})*(?:[.,]\\d+)?(\\s?%)?/g; let m;\n  while ((m = re.exec(String(t)))) { const v = parseFloat(m[0].replace(/%/, '').replace(/[ \\u00a0]/g, '').replace(',', '.')); if (!isNaN(v)) out.push({ v, pct: !!m[1] }); }\n  return out;\n}\nfunction unknownNumbers(text, facts) {\n  const allowed = nums(facts);\n  const pct = allowed.filter(a => a.pct).map(a => a.v);\n  const plain = allowed.filter(a => !a.pct).map(a => a.v);\n  for (const a of plain.slice()) if (a >= 1000) { plain.push(Math.round(a / 100) / 10); plain.push(Math.round(a / 1000)); }\n  const near = (n, pool) => pool.some(b => Math.abs(n - b) <= (Number.isInteger(n) ? 0.5 : 0.051) + 0.02 * Math.abs(b));\n  const bad = [];\n  for (const { v, pct: isPct } of nums(text)) {\n    if (isPct) { if (!near(v, pct)) bad.push(v + '%'); continue; }\n    if (Number.isInteger(v) && v <= 31) continue;\n    if (v === 2025 || v === 2026) continue;\n    if (!near(v, plain) && !near(v, pct)) bad.push(v);\n  }\n  return [...new Set(bad)];\n}\nfunction pubLabel(p) { return p.date.slice(8, 10) + '.' + p.date.slice(5, 7) + ' ' + p.platform + ' «' + p.title + '»'; }\nfunction escalationText(r, why) {\n  return '👔 PR-менеджеру — спорная рубрика (E11)\\n«' + r.name + '»: предложен статус «' + r.status + '» (' + r.reason + ').\\n' +\n    'Медианный индекс ' + r.medianIndex + ', прошлый месяц ' + (r.prevIndex ?? 'нет данных') + ', медиана ER ' + r.erMedian + '%.\\n' +\n    'Блогер: «' + why + '».\\nРекомендация эксперта: не удалять рубрику, а предложить сменить подачу. Окончательное решение за блогером.';\n}\n\nconst m = $input.first().json; const c = sd.cycle;\nif (!c || c.stage !== 'blogger') return msgs([{ chatId: m.chatId, text: c && c.stage === 'done' ? 'Отчёт уже согласован 👍' : 'Сейчас нет отчёта на согласовании.' }]);\nconst [, i, v] = m.cb.split(':'); const r = c.report.rubrics[+i];\nif (!r) return msgs([{ chatId: m.chatId, text: 'Не нашёл такую рубрику.' }]);\nconst list = [];\nif (v === 'ok') { c.decisions[i] = 'ok'; log('E8', 'согласовано: ' + r.name); list.push({ chatId: m.chatId, text: '✅ «' + r.name + '» — согласовано: ' + r.status + '.' }); }\nelse {\n  c.decisions[i] = 'disputed'; c.disputes = (c.disputes || 0) + 1; log('E11', 'спорная рубрика: ' + r.name);\n  list.push({ chatId: m.chatId, text: '✋ Записал: по «' + r.name + '» есть возражения. Передал PR-менеджеру — решение по рубрике остаётся за тобой, обсудим подачу.' });\n  if (sd.chats.pr) list.push({ chatId: sd.chats.pr, text: escalationText(r, 'нажата кнопка «Обсудить»') });\n}\nconst left = c.report.rubrics.filter(x => !c.decisions[x.i]).map(x => x.short);\nif (left.length) list[0].text += '\\nОсталось решить: ' + left.join(', ') + '.';\nreturn msgs(list);\n"
+      },
+      "id": "87bbdd0b-312a-4907-8398-00e41f34a2c5",
+      "name": "E8 Фиксация решения по рубрике",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        700,
+        1040
+      ]
+    },
+    {
+      "parameters": {
+        "jsCode": "const sd = $getWorkflowStaticData('global');\nsd.roles = sd.roles || {}; sd.chats = sd.chats || {}; sd.log = sd.log || [];\nfunction log(step, event) { sd.log.push({ t: new Date().toISOString(), step, event }); if (sd.log.length > 200) sd.log.shift(); }\nfunction msgs(list) { return list.filter(m => m && m.chatId && m.text).map(m => ({ json: Object.assign({ next: 'send' }, m, { text: String(m.text).slice(0, 4000) }) })); }\nfunction nums(t) {\n  const out = []; const re = /\\d+(?:[ \\u00a0]\\d{3})*(?:[.,]\\d+)?(\\s?%)?/g; let m;\n  while ((m = re.exec(String(t)))) { const v = parseFloat(m[0].replace(/%/, '').replace(/[ \\u00a0]/g, '').replace(',', '.')); if (!isNaN(v)) out.push({ v, pct: !!m[1] }); }\n  return out;\n}\nfunction unknownNumbers(text, facts) {\n  const allowed = nums(facts);\n  const pct = allowed.filter(a => a.pct).map(a => a.v);\n  const plain = allowed.filter(a => !a.pct).map(a => a.v);\n  for (const a of plain.slice()) if (a >= 1000) { plain.push(Math.round(a / 100) / 10); plain.push(Math.round(a / 1000)); }\n  const near = (n, pool) => pool.some(b => Math.abs(n - b) <= (Number.isInteger(n) ? 0.5 : 0.051) + 0.02 * Math.abs(b));\n  const bad = [];\n  for (const { v, pct: isPct } of nums(text)) {\n    if (isPct) { if (!near(v, pct)) bad.push(v + '%'); continue; }\n    if (Number.isInteger(v) && v <= 31) continue;\n    if (v === 2025 || v === 2026) continue;\n    if (!near(v, plain) && !near(v, pct)) bad.push(v);\n  }\n  return [...new Set(bad)];\n}\nfunction pubLabel(p) { return p.date.slice(8, 10) + '.' + p.date.slice(5, 7) + ' ' + p.platform + ' «' + p.title + '»'; }\nfunction escalationText(r, why) {\n  return '👔 PR-менеджеру — спорная рубрика (E11)\\n«' + r.name + '»: предложен статус «' + r.status + '» (' + r.reason + ').\\n' +\n    'Медианный индекс ' + r.medianIndex + ', прошлый месяц ' + (r.prevIndex ?? 'нет данных') + ', медиана ER ' + r.erMedian + '%.\\n' +\n    'Блогер: «' + why + '».\\nРекомендация эксперта: не удалять рубрику, а предложить сменить подачу. Окончательное решение за блогером.';\n}\n\nconst items = $input.all().map(x => x.json).filter(j => j.chatId && j.text);\nconst c = sd.cycle;\nif (c && c.stage === 'blogger' && c.report.rubrics.every(r => c.decisions[r.i])) {\n  c.stage = 'done';\n  const R = c.report;\n  const lines = R.rubrics.map(r => {\n    const d = c.decisions[r.i];\n    if (d === 'disputed') return '• ' + r.name + ': решение блогера — оставить и сменить подачу; квота ' + r.quotaNow + ' → ' + r.quotaNow;\n    return '• ' + r.name + ': ' + r.status + '; квота ' + r.quotaNow + ' → ' + r.quotaNext;\n  });\n  sd.knowledge = (sd.knowledge || []).filter(k => k.month !== c.month).concat(R.rubrics.map(r => ({ month: c.month, name: r.name,\n    note: 'индекс ' + r.medianIndex + ', статус «' + r.status + '», ' + (c.decisions[r.i] === 'disputed' ? 'блогер оспорил — решили сменить подачу' : 'согласовано') })));\n  const mins = Math.max(1, Math.round((Date.now() - c.startedAt) / 60000));\n  const metrics = 'Метрики цикла (F4): от /report до согласования ' + mins + ' мин; кругов доработки ' + (c.round || 0) + '; спорных рубрик ' + (c.disputes || 0) + '; исправлений данных ' + (c.fixes || 0) + '; вопросов блогера ' + (c.questions || 0) + '.';\n  log('F1–F5', 'отчёт согласован и зафиксирован');\n  const toBl = '🎉 Отчёт за ' + c.monthLabel + ' согласован! Квоты на следующий месяц:\\n' + lines.join('\\n') + '\\n\\nСпасибо, учту это в контент-плане.';\n  const toPr = '👔 PR-менеджеру — итог (F1–F5): отчёт за ' + c.monthLabel + ' согласован и зафиксирован.\\nКвоты перенесены в контент-план:\\n' + lines.join('\\n') + '\\n\\nВыводы сохранены в базу знаний — учту их в следующем месяце.\\n' + metrics;\n  if (sd.chats.pr && sd.chats.pr === sd.chats.blogger) items.push({ chatId: sd.chats.pr, text: toPr });\n  else { items.push({ chatId: sd.chats.blogger, text: toBl }); items.push({ chatId: sd.chats.pr, text: toPr }); }\n}\nreturn msgs(items);\n"
+      },
+      "id": "95ab0afc-5395-4a70-b81f-a95dd6272eb1",
+      "name": "E15–F5 Проверка согласования и фиксация",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        1960,
+        1040
+      ]
+    },
+    {
+      "parameters": {
+        "promptType": "define",
+        "text": "=Классифицируй реплику блогера в диалоге согласования ежемесячного отчёта по статистике.\nintent: согласие — согласен со всеми выводами или с конкретной рубрикой; несогласие — не согласен со статусом рубрики (хочет оставить, убрать, не ставить на паузу); ошибка_в_данных — говорит, что цифра в отчёте неверная; вопрос — спрашивает про цифры, причины, рекомендации; непонятно — намерение нельзя понять; офтоп — не про отчёт.\nРубрики (rubric_index):\n0. Разборы составов (Разборы)\n1. Влоги (Влоги)\n2. Закулисье (Закулисье)\n3. Советы по уходу (Советы)\n4. Коллаборации (Коллабы)\n\nРеплика блогера: {{ $json.text }}",
+        "hasOutputParser": true
+      },
+      "id": "bb2b0051-f42d-44d7-8e06-b170dc00d6ac",
+      "name": "E5 Классификация реплики",
+      "type": "@n8n/n8n-nodes-langchain.chainLlm",
+      "typeVersion": 1.4,
+      "position": [
+        700,
+        1260
+      ],
+      "retryOnFail": true,
+      "maxTries": 3,
+      "waitBetweenTries": 3000,
+      "onError": "continueErrorOutput"
+    },
+    {
+      "parameters": {
+        "model": {
+          "__rl": true,
+          "value": "anthropic/claude-haiku-5.5",
+          "mode": "list",
+          "cachedResultName": "anthropic/claude-haiku-5.5"
+        },
+        "options": {
+          "temperature": 0
+        }
+      },
+      "id": "2b6dfdf3-dd38-44f2-b45b-4bcc93f676c0",
+      "name": "E5 Модель классификатора",
+      "type": "@n8n/n8n-nodes-langchain.lmChatOpenAi",
+      "typeVersion": 1.2,
+      "position": [
+        660,
+        1460
+      ]
+    },
+    {
+      "parameters": {
+        "schemaType": "manual",
+        "inputSchema": "{\n  \"type\": \"object\",\n  \"properties\": {\n    \"intent\": {\n      \"type\": \"string\",\n      \"enum\": [\n        \"согласие\",\n        \"несогласие\",\n        \"ошибка_в_данных\",\n        \"вопрос\",\n        \"непонятно\",\n        \"офтоп\"\n      ]\n    },\n    \"rubric_index\": {\n      \"type\": \"integer\",\n      \"description\": \"номер рубрики из списка, начиная с 0; не заполняй, если рубрика не названа\"\n    },\n    \"publication_date\": {\n      \"type\": \"string\",\n      \"description\": \"дата публикации YYYY-MM-DD, если упомянута (месяц отчёта 2026-11)\"\n    },\n    \"platform\": {\n      \"type\": \"string\",\n      \"description\": \"Instagram, TikTok, VK или Telegram, если упомянута\"\n    },\n    \"claimed_value\": {\n      \"type\": \"number\",\n      \"description\": \"число, которое блогер считает верным (80к = 80000)\"\n    },\n    \"reason\": {\n      \"type\": \"string\",\n      \"description\": \"кратко, почему выбран intent\"\n    }\n  },\n  \"required\": [\n    \"intent\",\n    \"reason\"\n  ]\n}"
+      },
+      "id": "3b14ce60-f78e-4f34-af3d-800474d52660",
+      "name": "E5 Схема реплики",
+      "type": "@n8n/n8n-nodes-langchain.outputParserStructured",
+      "typeVersion": 1.2,
+      "position": [
+        820,
+        1460
+      ]
+    },
+    {
+      "parameters": {
+        "jsCode": "const sd = $getWorkflowStaticData('global');\nsd.roles = sd.roles || {}; sd.chats = sd.chats || {}; sd.log = sd.log || [];\nfunction log(step, event) { sd.log.push({ t: new Date().toISOString(), step, event }); if (sd.log.length > 200) sd.log.shift(); }\nfunction msgs(list) { return list.filter(m => m && m.chatId && m.text).map(m => ({ json: Object.assign({ next: 'send' }, m, { text: String(m.text).slice(0, 4000) }) })); }\nfunction nums(t) {\n  const out = []; const re = /\\d+(?:[ \\u00a0]\\d{3})*(?:[.,]\\d+)?(\\s?%)?/g; let m;\n  while ((m = re.exec(String(t)))) { const v = parseFloat(m[0].replace(/%/, '').replace(/[ \\u00a0]/g, '').replace(',', '.')); if (!isNaN(v)) out.push({ v, pct: !!m[1] }); }\n  return out;\n}\nfunction unknownNumbers(text, facts) {\n  const allowed = nums(facts);\n  const pct = allowed.filter(a => a.pct).map(a => a.v);\n  const plain = allowed.filter(a => !a.pct).map(a => a.v);\n  for (const a of plain.slice()) if (a >= 1000) { plain.push(Math.round(a / 100) / 10); plain.push(Math.round(a / 1000)); }\n  const near = (n, pool) => pool.some(b => Math.abs(n - b) <= (Number.isInteger(n) ? 0.5 : 0.051) + 0.02 * Math.abs(b));\n  const bad = [];\n  for (const { v, pct: isPct } of nums(text)) {\n    if (isPct) { if (!near(v, pct)) bad.push(v + '%'); continue; }\n    if (Number.isInteger(v) && v <= 31) continue;\n    if (v === 2025 || v === 2026) continue;\n    if (!near(v, plain) && !near(v, pct)) bad.push(v);\n  }\n  return [...new Set(bad)];\n}\nfunction pubLabel(p) { return p.date.slice(8, 10) + '.' + p.date.slice(5, 7) + ' ' + p.platform + ' «' + p.title + '»'; }\nfunction escalationText(r, why) {\n  return '👔 PR-менеджеру — спорная рубрика (E11)\\n«' + r.name + '»: предложен статус «' + r.status + '» (' + r.reason + ').\\n' +\n    'Медианный индекс ' + r.medianIndex + ', прошлый месяц ' + (r.prevIndex ?? 'нет данных') + ', медиана ER ' + r.erMedian + '%.\\n' +\n    'Блогер: «' + why + '».\\nРекомендация эксперта: не удалять рубрику, а предложить сменить подачу. Окончательное решение за блогером.';\n}\n\nfunction median(a) { if (!a.length) return null; const s = [...a].sort((x, y) => x - y); const m = Math.floor(s.length / 2); return s.length % 2 ? s[m] : (s[m - 1] + s[m]) / 2; }\nfunction r2(x) { return Math.round(x * 100) / 100; }\nfunction computeReport(D) {\n  const reportDate = new Date(D.reportDate);\n  const pubs = D.pubs.map(p => {\n    const med = D.profileMedians[p.platform];\n    const index = r2(p.views / med);\n    const ageDays = Math.floor((reportDate - new Date(p.date)) / 86400000);\n    const er = r2((p.likes + p.comments + p.shares + p.saves) / p.views * 100);\n    const saveRate = r2(p.saves / p.views * 100);\n    const young = ageDays < 7;\n    const anomaly = index >= 3 ? 'всплеск' : (index <= 0.3 ? 'провал' : null);\n    return Object.assign({}, p, { index, er, saveRate, ageDays, young, anomaly, excluded: !!anomaly });\n  });\n  const rubrics = D.rubrics.map((r, i) => {\n    const own = pubs.filter(p => p.rubric === r.id);\n    const base = own.filter(p => !p.excluded && !p.young);\n    const idx = median(base.map(p => p.index));\n    const erMed = median(own.map(p => p.er));\n    const saveMed = median(own.map(p => p.saveRate));\n    const retMed = median(own.filter(p => p.retention != null).map(p => p.retention));\n    const above = base.filter(p => p.index > 1).length;\n    const prev = (D.prevMonth || {})[r.id];\n    let status, reason;\n    if (r.isNew || own.length < 3) { status = 'Тест'; reason = 'новая рубрика, публикаций ' + own.length + ' — мало для выводов'; }\n    else if (idx >= 1.3 && above >= Math.ceil(base.length / 2)) { status = 'Усилить'; reason = 'стабильно выше медианы'; }\n    else if (idx < 0.7 && prev != null && prev < 1) { status = 'Пауза'; reason = '2 месяца подряд ниже медианы'; }\n    else if (idx < 0.7) { status = 'Сменить подачу'; reason = 'ниже медианы первый месяц'; }\n    else { status = 'Оставить'; reason = 'на уровне медианы'; }\n    const quotaNext = status === 'Усилить' ? Math.round(r.quota * 1.5) : status === 'Пауза' ? 0 : r.quota;\n    return { i, id: r.id, name: r.name, short: r.short, count: own.length, medianIndex: idx == null ? null : r2(idx),\n      erMedian: erMed == null ? null : r2(erMed), saveMedian: saveMed == null ? null : r2(saveMed), retentionMedian: retMed == null ? null : r2(retMed),\n      above, baseCount: base.length, prevIndex: prev ?? null, status, reason, quotaNow: r.quota, quotaNext };\n  });\n  const ranked = pubs.filter(p => !p.young && !p.excluded).sort((a, b) => b.index - a.index);\n  return { month: D.month, pubs, rubrics, top: ranked.slice(0, 5).map(p => p.id), bottom: ranked.slice(-5).reverse().map(p => p.id),\n    anomalies: pubs.filter(p => p.anomaly).map(p => p.id), young: pubs.filter(p => p.young).map(p => p.id) };\n}\nfunction factsText(R, D, knowledge) {\n  const rn = Object.fromEntries(D.rubrics.map(r => [r.id, r.name]));\n  const byId = Object.fromEntries(R.pubs.map(p => [p.id, p]));\n  const fmt = p => pubLabel(p) + ' [' + rn[p.rubric] + ']: просмотры ' + p.views + ', индекс ' + p.index + ', ER ' + p.er + '%, сохранения ' + p.saveRate + '%' + (p.retention != null ? ', досматриваемость ' + p.retention + '%' : '') + ', репосты ' + p.shares + (p.young ? ' (моложе 7 дней — предварительно)' : '') + (p.anomaly ? ' (АНОМАЛИЯ: ' + p.anomaly + ', исключена из медианы)' : '');\n  const L = [];\n  L.push('ОТЧЁТ ЗА ' + D.monthLabel + '. Индекс = просмотры / медиана профиля площадки за 3 месяца (1 = как обычно; < 0.7 хуже обычного; > 1.3 лучше).');\n  L.push('Медианы профиля за 3 месяца: ' + Object.entries(D.profileMedians).map(([k, v]) => k + ' ' + v).join(', ') + '.');\n  L.push('', 'РУБРИКИ (статусы посчитаны кодом по правилам эксперта):');\n  R.rubrics.forEach(r => L.push((r.i + 1) + '. ' + r.name + ': публикаций ' + r.count + ', медианный индекс ' + r.medianIndex + ', выше медианы ' + r.above + ' из ' + r.baseCount +\n    ', медиана ER ' + r.erMedian + '%, медиана сохранений ' + r.saveMedian + '%' + (r.retentionMedian != null ? ', медиана досматриваемости ' + r.retentionMedian + '%' : '') +\n    ', индекс прошлого месяца ' + (r.prevIndex ?? 'нет данных') + '. Статус: ' + r.status + ' (' + r.reason + '). Квота ' + r.quotaNow + ' → ' + r.quotaNext + ' публ./мес.'));\n  L.push('', 'ТОП-5: ' + R.top.map(id => pubLabel(byId[id]) + ' (индекс ' + byId[id].index + ')').join('; '));\n  L.push('АНТИТОП-5: ' + R.bottom.map(id => pubLabel(byId[id]) + ' (индекс ' + byId[id].index + ')').join('; '));\n  L.push('', 'ВСЕ ПУБЛИКАЦИИ:'); R.pubs.forEach(p => L.push('- ' + fmt(p)));\n  const past = (knowledge || []).filter(k => k.month < D.month);\n  L.push('', 'БАЗА ЗНАНИЙ — прошлые выводы и решения:');\n  if (past.length) past.forEach(k => L.push('- ' + k.month + ' «' + k.name + '»: ' + k.note)); else L.push('- нет (первый цикл)');\n  return L.join('\\n');\n}\n\nconst o = $input.first().json.output || {};\nconst m = $('R1 Разбор сообщения и роль').first().json;\nconst c = sd.cycle; const R = c.report; const list = [];\nconst say = (text) => list.push({ chatId: m.chatId, text });\nconst ri = Number.isInteger(o.rubric_index) && R.rubrics[o.rubric_index] ? o.rubric_index : null;\nlog('E5', 'реплика блогера: ' + o.intent);\nswitch (o.intent) {\n  case 'согласие': {\n    const idx = ri != null ? [ri] : R.rubrics.filter(r => !c.decisions[r.i]).map(r => r.i);\n    idx.forEach(i => { c.decisions[i] = 'ok'; });\n    say('✅ Записал согласие: ' + idx.map(i => R.rubrics[i].short).join(', ') + '.');\n    break;\n  }\n  case 'несогласие': {\n    if (ri == null) { say('С какой рубрикой не согласен(на)? Напиши название или нажми «✋ Обсудить» у нужной рубрики.'); break; }\n    const r = R.rubrics[ri]; c.decisions[ri] = 'disputed'; c.disputes = (c.disputes || 0) + 1; log('E11', 'спорная рубрика: ' + r.name);\n    say('Понял, по «' + r.name + '» есть возражения. Эксперт обычно предлагает не убирать рубрику, а сменить подачу — передал PR-менеджеру, решение за тобой.');\n    if (sd.chats.pr) list.push({ chatId: sd.chats.pr, text: escalationText(r, m.text) });\n    break;\n  }\n  case 'ошибка_в_данных': {\n    let cand = R.pubs.slice();\n    if (o.publication_date) cand = cand.filter(p => p.date === o.publication_date);\n    if (o.platform) { const pf = String(o.platform).toLowerCase(); const f = cand.filter(p => p.platform.toLowerCase().includes(pf) || pf.includes(p.platform.toLowerCase())); if (f.length) cand = f; }\n    if (ri != null) { const f = cand.filter(p => p.rubric === R.rubrics[ri].id); if (f.length) cand = f; }\n    if (!o.publication_date && ri == null && !o.platform) cand = [];\n    if (cand.length > 1) { const wrong = cand.filter(p => p.views !== p.views_api); if (wrong.length) cand = wrong; }\n    if (cand.length !== 1) { say('Чтобы перепроверить, уточни дату и площадку публикации (например: «рилс 12 ноября в TikTok»).'); break; }\n    const p = cand[0]; const src = sd.data.pubs.find(x => x.id === p.id);\n    if (src.views_api !== src.views) {\n      const before = R.rubrics.find(r => r.id === p.rubric);\n      const old = src.views; src.views = src.views_api;\n      const R2 = computeReport(sd.data); const after = R2.rubrics.find(r => r.id === p.rubric);\n      c.report = R2; c.facts = factsText(R2, sd.data, sd.knowledge); c.fixes = (c.fixes || 0) + 1;\n      if (before.status !== after.status) delete c.decisions[after.i];\n      log('E9–E10', 'исправлены просмотры ' + pubLabel(p) + ': ' + old + ' → ' + src.views);\n      say('🔍 Перепроверил по API площадки (E9): у ' + pubLabel(p) + ' просмотров ' + src.views + ', а в отчёте было ' + old + ' — ошибка переноса, исправил.\\n' +\n        'Рубрика «' + after.name + '»: индекс ' + before.medianIndex + ' → ' + after.medianIndex + ', статус: ' + before.status + ' → ' + after.status + '.' +\n        (before.status !== after.status ? '\\nСтатус изменился — нажми решение по этой рубрике ещё раз: «' + after.short + '».' : ''));\n      if (sd.chats.pr) list.push({ chatId: sd.chats.pr, text: '👔 PR-менеджеру — исправление данных (E10): ' + pubLabel(p) + ' просмотры ' + old + ' → ' + src.views + ' (по замечанию блогера, сверено с API). Рубрика «' + after.name + '»: ' + before.status + ' → ' + after.status + '.' });\n    } else {\n      log('E9', 'перепроверка: цифра подтвердилась');\n      say('🔍 Перепроверил по API площадки: у ' + pubLabel(p) + ' просмотров ' + src.views + ' — в отчёте верно. Возможно, ты смотришь охват или другую площадку?');\n    }\n    break;\n  }\n  case 'вопрос': c.questions = (c.questions || 0) + 1; return [{ json: { next: 'answer', chatId: m.chatId, question: m.text } }];\n  case 'офтоп': say('Я помогаю только с отчётом за ' + c.monthLabel + ' 🙂 Можно задать вопрос по цифрам, согласовать рубрики кнопками или сообщить об ошибке в данных.'); break;\n  default: say('Не совсем понял 🙂 Уточни, пожалуйста: ты согласен(на) с выводами, хочешь что-то оспорить, задать вопрос или видишь ошибку в цифрах?');\n}\nreturn msgs(list);\n"
+      },
+      "id": "354209fb-39c5-41f9-aa96-ca8556b3a2cd",
+      "name": "E5–E11 Обработка реплики",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        980,
+        1260
+      ]
+    },
+    {
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "loose"
+          },
+          "conditions": [
+            {
+              "id": "9d55035b-e608-4226-ad9c-7e45f595673e",
+              "leftValue": "={{ $json.next }}",
+              "rightValue": "answer",
+              "operator": {
+                "type": "string",
+                "operation": "equals"
+              }
+            }
+          ],
+          "combinator": "and"
+        },
+        "options": {}
+      },
+      "id": "16c6d1e4-c6d0-4685-9f17-8a8b7cd202f0",
+      "name": "E7 Нужен ответ по данным?",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2,
+      "position": [
+        1200,
+        1260
+      ]
+    },
+    {
+      "parameters": {
+        "jsCode": "const sd = $getWorkflowStaticData('global');\nsd.roles = sd.roles || {}; sd.chats = sd.chats || {}; sd.log = sd.log || [];\nfunction log(step, event) { sd.log.push({ t: new Date().toISOString(), step, event }); if (sd.log.length > 200) sd.log.shift(); }\nfunction msgs(list) { return list.filter(m => m && m.chatId && m.text).map(m => ({ json: Object.assign({ next: 'send' }, m, { text: String(m.text).slice(0, 4000) }) })); }\nfunction nums(t) {\n  const out = []; const re = /\\d+(?:[ \\u00a0]\\d{3})*(?:[.,]\\d+)?(\\s?%)?/g; let m;\n  while ((m = re.exec(String(t)))) { const v = parseFloat(m[0].replace(/%/, '').replace(/[ \\u00a0]/g, '').replace(',', '.')); if (!isNaN(v)) out.push({ v, pct: !!m[1] }); }\n  return out;\n}\nfunction unknownNumbers(text, facts) {\n  const allowed = nums(facts);\n  const pct = allowed.filter(a => a.pct).map(a => a.v);\n  const plain = allowed.filter(a => !a.pct).map(a => a.v);\n  for (const a of plain.slice()) if (a >= 1000) { plain.push(Math.round(a / 100) / 10); plain.push(Math.round(a / 1000)); }\n  const near = (n, pool) => pool.some(b => Math.abs(n - b) <= (Number.isInteger(n) ? 0.5 : 0.051) + 0.02 * Math.abs(b));\n  const bad = [];\n  for (const { v, pct: isPct } of nums(text)) {\n    if (isPct) { if (!near(v, pct)) bad.push(v + '%'); continue; }\n    if (Number.isInteger(v) && v <= 31) continue;\n    if (v === 2025 || v === 2026) continue;\n    if (!near(v, plain) && !near(v, pct)) bad.push(v);\n  }\n  return [...new Set(bad)];\n}\nfunction pubLabel(p) { return p.date.slice(8, 10) + '.' + p.date.slice(5, 7) + ' ' + p.platform + ' «' + p.title + '»'; }\nfunction escalationText(r, why) {\n  return '👔 PR-менеджеру — спорная рубрика (E11)\\n«' + r.name + '»: предложен статус «' + r.status + '» (' + r.reason + ').\\n' +\n    'Медианный индекс ' + r.medianIndex + ', прошлый месяц ' + (r.prevIndex ?? 'нет данных') + ', медиана ER ' + r.erMedian + '%.\\n' +\n    'Блогер: «' + why + '».\\nРекомендация эксперта: не удалять рубрику, а предложить сменить подачу. Окончательное решение за блогером.';\n}\n\nconst m = $input.first().json; const c = sd.cycle;\nconst prompt = 'Ты — ИИ-ассистент согласования отчёта, отвечаешь блогеру в Telegram.\\n' +\n  'Отвечай ТОЛЬКО по данным отчёта ниже, числа пиши ровно как в данных. Если ответа в данных нет — честно скажи об этом и предложи передать вопрос PR-менеджеру.\\n' +\n  'Пиши на «ты», дружелюбно, 2–4 предложения, без канцелярита. Цифры — только как подтверждение.\\n\\n' + c.facts + '\\n\\nВОПРОС БЛОГЕРА: ' + m.question;\nreturn [{ json: { chatId: m.chatId, question: m.question, prompt } }];\n"
+      },
+      "id": "c4c7dc7d-3b19-48b7-bd4c-1866a2401823",
+      "name": "E6 Поиск данных в отчёте",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        1420,
+        1280
+      ]
+    },
+    {
+      "parameters": {
+        "promptType": "define",
+        "text": "={{ $json.prompt }}",
+        "hasOutputParser": false
+      },
+      "id": "c5daf2d0-d1e2-48cf-a57a-921da3e8204f",
+      "name": "E7 Ответ по данным",
+      "type": "@n8n/n8n-nodes-langchain.chainLlm",
+      "typeVersion": 1.4,
+      "position": [
+        1640,
+        1280
+      ],
+      "retryOnFail": true,
+      "maxTries": 3,
+      "waitBetweenTries": 3000,
+      "onError": "continueErrorOutput"
+    },
+    {
+      "parameters": {
+        "model": {
+          "__rl": true,
+          "value": "anthropic/claude-haiku-5.5",
+          "mode": "list",
+          "cachedResultName": "anthropic/claude-haiku-5.5"
+        },
+        "options": {
+          "temperature": 0.3
+        }
+      },
+      "id": "6e6c6742-e9d3-469e-873d-9f39706e5864",
+      "name": "E7 Модель ответов",
+      "type": "@n8n/n8n-nodes-langchain.lmChatOpenAi",
+      "typeVersion": 1.2,
+      "position": [
+        1600,
+        1480
+      ]
+    },
+    {
+      "parameters": {
+        "jsCode": "const sd = $getWorkflowStaticData('global');\nsd.roles = sd.roles || {}; sd.chats = sd.chats || {}; sd.log = sd.log || [];\nfunction log(step, event) { sd.log.push({ t: new Date().toISOString(), step, event }); if (sd.log.length > 200) sd.log.shift(); }\nfunction msgs(list) { return list.filter(m => m && m.chatId && m.text).map(m => ({ json: Object.assign({ next: 'send' }, m, { text: String(m.text).slice(0, 4000) }) })); }\nfunction nums(t) {\n  const out = []; const re = /\\d+(?:[ \\u00a0]\\d{3})*(?:[.,]\\d+)?(\\s?%)?/g; let m;\n  while ((m = re.exec(String(t)))) { const v = parseFloat(m[0].replace(/%/, '').replace(/[ \\u00a0]/g, '').replace(',', '.')); if (!isNaN(v)) out.push({ v, pct: !!m[1] }); }\n  return out;\n}\nfunction unknownNumbers(text, facts) {\n  const allowed = nums(facts);\n  const pct = allowed.filter(a => a.pct).map(a => a.v);\n  const plain = allowed.filter(a => !a.pct).map(a => a.v);\n  for (const a of plain.slice()) if (a >= 1000) { plain.push(Math.round(a / 100) / 10); plain.push(Math.round(a / 1000)); }\n  const near = (n, pool) => pool.some(b => Math.abs(n - b) <= (Number.isInteger(n) ? 0.5 : 0.051) + 0.02 * Math.abs(b));\n  const bad = [];\n  for (const { v, pct: isPct } of nums(text)) {\n    if (isPct) { if (!near(v, pct)) bad.push(v + '%'); continue; }\n    if (Number.isInteger(v) && v <= 31) continue;\n    if (v === 2025 || v === 2026) continue;\n    if (!near(v, plain) && !near(v, pct)) bad.push(v);\n  }\n  return [...new Set(bad)];\n}\nfunction pubLabel(p) { return p.date.slice(8, 10) + '.' + p.date.slice(5, 7) + ' ' + p.platform + ' «' + p.title + '»'; }\nfunction escalationText(r, why) {\n  return '👔 PR-менеджеру — спорная рубрика (E11)\\n«' + r.name + '»: предложен статус «' + r.status + '» (' + r.reason + ').\\n' +\n    'Медианный индекс ' + r.medianIndex + ', прошлый месяц ' + (r.prevIndex ?? 'нет данных') + ', медиана ER ' + r.erMedian + '%.\\n' +\n    'Блогер: «' + why + '».\\nРекомендация эксперта: не удалять рубрику, а предложить сменить подачу. Окончательное решение за блогером.';\n}\n\nconst answer = String($input.first().json.text || '').trim();\nconst ctx = $('E6 Поиск данных в отчёте').first().json; const c = sd.cycle;\nconst unknown = unknownNumbers(answer, c.facts);\nlog('QA2', 'ответ блогеру, незнакомых цифр: ' + unknown.length);\nif (!answer || unknown.length) {\n  return msgs([\n    { chatId: ctx.chatId, text: 'Точного ответа в данных отчёта нет — передал вопрос PR-менеджеру, он ответит лично 🙌' },\n    { chatId: sd.chats.pr, text: '👔 PR-менеджеру — вопрос блогера без ответа в отчёте: «' + ctx.question + '». Черновик ИИ отклонён контролёром (цифры не из отчёта: ' + unknown.join(', ') + ').' },\n  ]);\n}\nreturn msgs([{ chatId: ctx.chatId, text: answer }]);\n"
+      },
+      "id": "3d56ef50-c6fb-4359-adce-fc4e65dff32b",
+      "name": "QA2 Контролёр ответа",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        1860,
+        1280
+      ]
+    },
+    {
+      "parameters": {
+        "jsCode": "const sd = $getWorkflowStaticData('global');\nsd.roles = sd.roles || {}; sd.chats = sd.chats || {}; sd.log = sd.log || [];\nfunction log(step, event) { sd.log.push({ t: new Date().toISOString(), step, event }); if (sd.log.length > 200) sd.log.shift(); }\nfunction msgs(list) { return list.filter(m => m && m.chatId && m.text).map(m => ({ json: Object.assign({ next: 'send' }, m, { text: String(m.text).slice(0, 4000) }) })); }\nfunction nums(t) {\n  const out = []; const re = /\\d+(?:[ \\u00a0]\\d{3})*(?:[.,]\\d+)?(\\s?%)?/g; let m;\n  while ((m = re.exec(String(t)))) { const v = parseFloat(m[0].replace(/%/, '').replace(/[ \\u00a0]/g, '').replace(',', '.')); if (!isNaN(v)) out.push({ v, pct: !!m[1] }); }\n  return out;\n}\nfunction unknownNumbers(text, facts) {\n  const allowed = nums(facts);\n  const pct = allowed.filter(a => a.pct).map(a => a.v);\n  const plain = allowed.filter(a => !a.pct).map(a => a.v);\n  for (const a of plain.slice()) if (a >= 1000) { plain.push(Math.round(a / 100) / 10); plain.push(Math.round(a / 1000)); }\n  const near = (n, pool) => pool.some(b => Math.abs(n - b) <= (Number.isInteger(n) ? 0.5 : 0.051) + 0.02 * Math.abs(b));\n  const bad = [];\n  for (const { v, pct: isPct } of nums(text)) {\n    if (isPct) { if (!near(v, pct)) bad.push(v + '%'); continue; }\n    if (Number.isInteger(v) && v <= 31) continue;\n    if (v === 2025 || v === 2026) continue;\n    if (!near(v, plain) && !near(v, pct)) bad.push(v);\n  }\n  return [...new Set(bad)];\n}\nfunction pubLabel(p) { return p.date.slice(8, 10) + '.' + p.date.slice(5, 7) + ' ' + p.platform + ' «' + p.title + '»'; }\nfunction escalationText(r, why) {\n  return '👔 PR-менеджеру — спорная рубрика (E11)\\n«' + r.name + '»: предложен статус «' + r.status + '» (' + r.reason + ').\\n' +\n    'Медианный индекс ' + r.medianIndex + ', прошлый месяц ' + (r.prevIndex ?? 'нет данных') + ', медиана ER ' + r.erMedian + '%.\\n' +\n    'Блогер: «' + why + '».\\nРекомендация эксперта: не удалять рубрику, а предложить сменить подачу. Окончательное решение за блогером.';\n}\n\nconst c = sd.cycle;\nif (!c || c.stage !== 'blogger') return [];\nconst S = Object.assign({ reminderMinutes: 2, escalationMinutes: 2 }, sd.settings || {});\nconst now = Date.now(); const last = Math.max(c.sentAt || 0, c.lastBloggerAt || 0);\nconst left = c.report.rubrics.filter(r => !c.decisions[r.i]).map(r => r.short);\nif (!left.length) return [];\nif ((c.reminders || 0) === 0 && now - last >= S.reminderMinutes * 60000) {\n  c.reminders = 1; c.remindedAt = now; log('E3', 'напоминание блогеру');\n  return msgs([{ chatId: sd.chats.blogger, text: '⏰ Напоминание (E3): ждём решение по рубрикам: ' + left.join(', ') + '. Нажми кнопки в сводке выше или напиши вопрос.' }]);\n}\nif (c.reminders === 1 && now - c.remindedAt >= S.escalationMinutes * 60000 && (c.lastBloggerAt || 0) < c.remindedAt) {\n  c.reminders = 2; log('E4', 'эскалация PR: блогер молчит');\n  return msgs([{ chatId: sd.chats.pr, text: '👔 PR-менеджеру — эскалация (E4): блогер не ответил после напоминания. Не согласованы: ' + left.join(', ') + '. Предлагаю обсудить на созвоне по контент-плану.\\n(Демо: напоминание через ' + S.reminderMinutes + ' мин, эскалация через ' + S.escalationMinutes + ' мин; в рабочем режиме — 48 ч и 24 ч.)' }]);\n}\nreturn [];\n"
+      },
+      "id": "6fa0f3fa-94f6-4fe4-b753-2d0026527903",
+      "name": "E2–E4 Контроль сроков ответа",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        180,
+        1600
+      ]
+    }
+  ],
+  "connections": {
+    "Telegram Trigger": {
+      "main": [
+        [
+          {
+            "node": "R1 Разбор сообщения и роль",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "R1 Разбор сообщения и роль": {
+      "main": [
+        [
+          {
+            "node": "R0 Это нажатие кнопки?",
+            "type": "main",
+            "index": 0
+          },
+          {
+            "node": "R2 Маршрут",
+            "type": "main",
+            "index": 0
+          },
+          {
+            "node": "E2–E4 Контроль сроков ответа",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "R0 Это нажатие кнопки?": {
+      "main": [
+        [
+          {
+            "node": "R0 Ответ на нажатие кнопки",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "R2 Маршрут": {
+      "main": [
+        [
+          {
+            "node": "R3 Команды и служебные ответы",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "B1–B13 Расчёт отчёта (код)",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "D4 Решение PR",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "D5 Подготовка правки",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "E8 Фиксация решения по рубрике",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "E5 Классификация реплики",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "R3 Команды и служебные ответы": {
+      "main": [
+        [
+          {
+            "node": "R4 Отправка сообщений",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "C10 Модель аналитика": {
+      "ai_languageModel": [
+        [
+          {
+            "node": "C6–C12 ИИ-аналитик",
+            "type": "ai_languageModel",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "C11 Схема выводов": {
+      "ai_outputParser": [
+        [
+          {
+            "node": "C6–C12 ИИ-аналитик",
+            "type": "ai_outputParser",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "B1–B13 Расчёт отчёта (код)": {
+      "main": [
+        [
+          {
+            "node": "C6–C12 ИИ-аналитик",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "C6–C12 ИИ-аналитик": {
+      "main": [
+        [
+          {
+            "node": "QA1 Контролёр цифр и пакет для PR",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "ERR0 Сбой ИИ-шага",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "ERR0 Сбой ИИ-шага": {
+      "main": [
+        [
+          {
+            "node": "R4 Отправка сообщений",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "QA1 Контролёр цифр и пакет для PR": {
+      "main": [
+        [
+          {
+            "node": "D1 Пакет: первые части",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "D1 Пакет: первые части": {
+      "main": [
+        [
+          {
+            "node": "D1 Последняя часть пакета",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "D1 Последняя часть пакета": {
+      "main": [
+        [
+          {
+            "node": "D1 Пакет на проверку PR",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "D4 Решение PR": {
+      "main": [
+        [
+          {
+            "node": "D4 Утвердил?",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "D4 Утвердил?": {
+      "main": [
+        [
+          {
+            "node": "E1 Сводка блогеру с кнопками",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "R4 Отправка сообщений",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "D6 Модель доработки": {
+      "ai_languageModel": [
+        [
+          {
+            "node": "D6 Доработка выводов",
+            "type": "ai_languageModel",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "D6 Схема выводов": {
+      "ai_outputParser": [
+        [
+          {
+            "node": "D6 Доработка выводов",
+            "type": "ai_outputParser",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "D5 Подготовка правки": {
+      "main": [
+        [
+          {
+            "node": "D6 Доработка выводов",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "D6 Доработка выводов": {
+      "main": [
+        [
+          {
+            "node": "QA1 Контролёр цифр и пакет для PR",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "ERR0 Сбой ИИ-шага",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "E8 Фиксация решения по рубрике": {
+      "main": [
+        [
+          {
+            "node": "E15–F5 Проверка согласования и фиксация",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "E15–F5 Проверка согласования и фиксация": {
+      "main": [
+        [
+          {
+            "node": "R4 Отправка сообщений",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "E5 Модель классификатора": {
+      "ai_languageModel": [
+        [
+          {
+            "node": "E5 Классификация реплики",
+            "type": "ai_languageModel",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "E5 Схема реплики": {
+      "ai_outputParser": [
+        [
+          {
+            "node": "E5 Классификация реплики",
+            "type": "ai_outputParser",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "E7 Модель ответов": {
+      "ai_languageModel": [
+        [
+          {
+            "node": "E7 Ответ по данным",
+            "type": "ai_languageModel",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "E5 Классификация реплики": {
+      "main": [
+        [
+          {
+            "node": "E5–E11 Обработка реплики",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "ERR0 Сбой ИИ-шага",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "E5–E11 Обработка реплики": {
+      "main": [
+        [
+          {
+            "node": "E7 Нужен ответ по данным?",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "E7 Нужен ответ по данным?": {
+      "main": [
+        [
+          {
+            "node": "E6 Поиск данных в отчёте",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "E15–F5 Проверка согласования и фиксация",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "E6 Поиск данных в отчёте": {
+      "main": [
+        [
+          {
+            "node": "E7 Ответ по данным",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "E7 Ответ по данным": {
+      "main": [
+        [
+          {
+            "node": "QA2 Контролёр ответа",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "ERR0 Сбой ИИ-шага",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "QA2 Контролёр ответа": {
+      "main": [
+        [
+          {
+            "node": "R4 Отправка сообщений",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "E2–E4 Контроль сроков ответа": {
+      "main": [
+        [
+          {
+            "node": "R4 Отправка сообщений",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    }
+  },
+  "settings": {
+    "executionOrder": "v1",
+    "saveManualExecutions": true
+  },
+  "pinData": {},
+  "active": false
+}

@@ -1,0 +1,140 @@
+{
+  "name": "WF8 Обработчик ошибок",
+  "nodes": [
+    {
+      "parameters": {
+        "content": "## WF8 Обработчик ошибок\nЭтап: сквозной (fallback, журнал).\nВход: падение любой ноды WF0 (Error Trigger).\nВыход: сообщение PR-менеджеру в Telegram — workflow, нода, ошибка, что делать.\nchat_id PR-менеджера берётся из Data Table `settings` (key = pr_chat_id), не хранится в нодах.",
+        "width": 560,
+        "height": 220,
+        "color": 3
+      },
+      "id": "cd25624f-f4e5-4bab-b73b-72068e237c5e",
+      "name": "Описание",
+      "type": "n8n-nodes-base.stickyNote",
+      "typeVersion": 1,
+      "position": [
+        -60,
+        -260
+      ]
+    },
+    {
+      "parameters": {},
+      "id": "7a3bbbe2-6d43-4ab2-9ceb-201e983a48f2",
+      "name": "Error Trigger",
+      "type": "n8n-nodes-base.errorTrigger",
+      "typeVersion": 1,
+      "position": [
+        0,
+        0
+      ]
+    },
+    {
+      "parameters": {
+        "resource": "row",
+        "operation": "get",
+        "dataTableId": {
+          "__rl": true,
+          "mode": "name",
+          "value": "settings"
+        },
+        "matchType": "allConditions",
+        "filters": {
+          "conditions": [
+            {
+              "keyName": "key",
+              "condition": "eq",
+              "keyValue": "pr_chat_id"
+            }
+          ]
+        },
+        "returnAll": false,
+        "limit": 1
+      },
+      "id": "1e7f73d7-9b2c-4b53-abf3-2c0fb84f3f66",
+      "name": "ERR0 chat_id PR из settings",
+      "type": "n8n-nodes-base.dataTable",
+      "typeVersion": 1.1,
+      "position": [
+        240,
+        0
+      ],
+      "retryOnFail": true,
+      "maxTries": 3,
+      "waitBetweenTries": 3000
+    },
+    {
+      "parameters": {
+        "jsCode": "const e = $('Error Trigger').first().json;\nconst chatId = $input.first().json.value;\nif (!chatId) return [];\nconst text = '🚨 Сбой workflow «' + (e.workflow?.name || '?') + '»\\nНода: ' + (e.execution?.lastNodeExecuted || '?') + '\\nОшибка: ' + String(e.execution?.error?.message || '?').slice(0, 300) +\n  '\\nВыполнение: ' + (e.execution?.url || e.execution?.id || '?') + '\\nЧто сделать: повторите действие или /retry для пересборки отчёта.';\nreturn [{ json: { chatId, text } }];\n"
+      },
+      "id": "9ecc614e-210f-4f9a-b99b-d01226d1f5bf",
+      "name": "ERR1 Текст ошибки",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        480,
+        0
+      ]
+    },
+    {
+      "parameters": {
+        "chatId": "={{ $json.chatId }}",
+        "text": "={{ $json.text }}",
+        "additionalFields": {
+          "appendAttribution": false
+        }
+      },
+      "id": "55021ca9-73a8-4546-b392-8715b97f78f2",
+      "name": "ERR2 Сообщение PR-менеджеру",
+      "type": "n8n-nodes-base.telegram",
+      "typeVersion": 1.2,
+      "position": [
+        720,
+        0
+      ],
+      "retryOnFail": true,
+      "maxTries": 3,
+      "waitBetweenTries": 3000,
+      "webhookId": "d7d94863-8fcc-4440-9c99-caf6a1a1e8c3"
+    }
+  ],
+  "connections": {
+    "Error Trigger": {
+      "main": [
+        [
+          {
+            "node": "ERR0 chat_id PR из settings",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "ERR0 chat_id PR из settings": {
+      "main": [
+        [
+          {
+            "node": "ERR1 Текст ошибки",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "ERR1 Текст ошибки": {
+      "main": [
+        [
+          {
+            "node": "ERR2 Сообщение PR-менеджеру",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    }
+  },
+  "settings": {
+    "executionOrder": "v1"
+  },
+  "pinData": {},
+  "active": false
+}
