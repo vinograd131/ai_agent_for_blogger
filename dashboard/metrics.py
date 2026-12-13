@@ -95,17 +95,60 @@ def _read(data_dir: Path, kind: str) -> pd.DataFrame:
     return pd.concat(parts, ignore_index=True)
 
 
-def load(data_dir: Path = DATA_DIR) -> tuple[pd.DataFrame, pd.DataFrame, dict]:
+EVENT_COLUMNS = ["ts", "execution_id", "workflow", "cycle_id", "route", "step", "event", "status",
+                 "error_type", "needs_human", "details"]
+
+
+def fetch_live(url: str, token: str, timeout: int = 20) -> pd.DataFrame:
+    """Журнал agent_events напрямую из n8n через вебхук WF9 «Выгрузка метрик» (доступ по токену)."""
+    import requests
+    r = requests.get(url, headers={"X-Metrics-Token": token}, timeout=timeout)
+    r.raise_for_status()
+    rows = r.json().get("rows", [])
+    ev = pd.DataFrame(rows).reindex(columns=EVENT_COLUMNS)
+    ev["execution_id"] = ev["execution_id"].astype(str)
+    ev["details"] = ev["details"].fillna("{}").astype(str)
+    return ev.assign(source="real")
+
+
+def _runs_to_executions(ev: pd.DataFrame) -> pd.DataFrame:
+    """Строки RUN журнала (агент пишет их на каждый запуск) → выполнения WF0.
+    Время ответа = от отправки сообщения в Telegram до записи журнала; у нажатий кнопок его нет (NaN).
+    Падения (workflow_crash от WF8) тоже становятся выполнениями со статусом error — до записи RUN они не доходят."""
+    runs = ev[ev["step"] == "RUN"]
+    lat = runs["details"].map(lambda s: json.loads(s).get("latency_s") if isinstance(s, str) and s.strip() else None)
+    ts = pd.to_datetime(runs["ts"], utc=True, format="ISO8601")
+    started = ts - pd.to_timedelta(lat.fillna(0), unit="s")
+    out = pd.DataFrame({"execution_id": runs["execution_id"], "workflow": "WF0", "status": "success", "mode": "webhook",
+                        "started_at": started.dt.strftime("%Y-%m-%dT%H:%M:%S.%fZ"),
+                        "stopped_at": ts.where(lat.notna()).dt.strftime("%Y-%m-%dT%H:%M:%S.%fZ"),
+                        "source": runs["source"]})
+    crash = ev[(ev["error_type"] == "workflow_crash") & (ev["workflow"] == "WF0")]
+    out = pd.concat([out, pd.DataFrame({"execution_id": crash["execution_id"], "workflow": "WF0", "status": "error",
+                                        "mode": "webhook", "started_at": crash["ts"], "stopped_at": None,
+                                        "source": crash["source"]})], ignore_index=True)
+    return out
+
+
+def load(data_dir: Path = DATA_DIR, live_events: pd.DataFrame | None = None) -> tuple[pd.DataFrame, pd.DataFrame, dict]:
+    """Снимок из data/*.csv. Если передан живой журнал из n8n, он заменяет реальные события снимка;
+    выполнения из снимка остаются (история до появления строк RUN), новые добавляются по строкам RUN."""
     ex = _read(data_dir, "executions")
     ev = _read(data_dir, "events")
     meta = json.loads((data_dir / "meta.json").read_text(encoding="utf-8")) if (data_dir / "meta.json").exists() else {}
+    if live_events is not None:
+        ev = pd.concat([ev[ev["source"] != "real"], live_events], ignore_index=True)
+        meta = {"updated_at": pd.Timestamp.now(tz="UTC").strftime("%Y-%m-%dT%H:%M:%SZ"),
+                "source": "n8n онлайн (вебхук WF9)", "live": True}
+    ex = pd.concat([ex, _runs_to_executions(ev)], ignore_index=True)  # дубли по execution_id уберёт clean_executions
+    ev = ev[ev["step"] != "RUN"]
     return clean_executions(ex), clean_events(ev), meta
 
 
 def clean_executions(ex: pd.DataFrame) -> pd.DataFrame:
     ex = ex.copy()
-    ex["started_at"] = pd.to_datetime(ex["started_at"], utc=True, errors="coerce")
-    ex["stopped_at"] = pd.to_datetime(ex["stopped_at"], utc=True, errors="coerce")
+    ex["started_at"] = pd.to_datetime(ex["started_at"], utc=True, errors="coerce", format="ISO8601")
+    ex["stopped_at"] = pd.to_datetime(ex["stopped_at"], utc=True, errors="coerce", format="ISO8601")
     # Правила очистки: дубли по (workflow, execution_id) отбрасываются; без времени старта — не учитываются.
     ex = ex.drop_duplicates(["workflow", "execution_id"]).dropna(subset=["started_at"])
     ex["duration_s"] = (ex["stopped_at"] - ex["started_at"]).dt.total_seconds()

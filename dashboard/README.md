@@ -6,7 +6,7 @@
 |---|---|
 | `app.py` | дашборд Streamlit |
 | `metrics.py` | расчёт всех метрик; `--report` печатает таблицу по месяцам, `--check <doc.md>` сверяет её с документом |
-| `collect_n8n.py` | выгрузка реальных данных из n8n (журнал выполнений + Data Table `agent_events`), нужен `N8N_API_KEY` |
+| `collect_n8n.py` | снимок реальных данных из n8n в `data/real_*.csv`: через вебхук WF9 (`METRICS_WEBHOOK_URL`, `METRICS_TOKEN`) или REST API (`N8N_API_KEY`, платный тариф) |
 | `generate_history.py` | модельная история за июнь–ноябрь 2026 (seed 42, помечена `source=model`) |
 | `data/real_*.csv` | реальные данные агента; `data/model_*.csv` — модельные; `data/incident_notes.csv` — результаты разбора сбоев; `data/meta.json` — дата обновления |
 
@@ -18,5 +18,13 @@ python -m venv .venv
 .venv\Scripts\streamlit run app.py
 ```
 
-Обновить реальные данные: `$env:N8N_API_KEY = "<ключ>"; .venv\Scripts\python collect_n8n.py`.
+Живые данные: дашборд сам читает журнал `agent_events` из n8n через вебхук WF9 «Выгрузка метрик», если заданы секреты (Streamlit Cloud → Settings → Secrets или локально `.streamlit/secrets.toml`, файл в `.gitignore`):
+
+```toml
+METRICS_WEBHOOK_URL = "https://<инстанс>.app.n8n.cloud/webhook/blogger-metrics"
+METRICS_TOKEN = "<значение metrics_token из Data Table settings>"
+```
+
+Кэш — 10 минут. Без секретов или при недоступности n8n показывается снимок `data/*.csv`.
+Обновить снимок вручную: `$env:METRICS_WEBHOOK_URL = "..."; $env:METRICS_TOKEN = "..."; .venv\Scripts\python collect_n8n.py`.
 Ссылку на документ с методикой можно передать через секрет `METRICS_DOC_URL` (Streamlit Cloud → Settings → Secrets).

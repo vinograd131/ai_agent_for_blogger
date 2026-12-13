@@ -6,3 +6,7 @@ __pycache__/
 *.pyc
 evals/results/
 desktop.ini
+
+# секреты Streamlit и ключи — не коммитить
+**/.streamlit/secrets.toml
+.env

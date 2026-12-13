@@ -40,13 +40,30 @@ st.markdown(f"""
 
 
 # ------------------------------------------------------------------ данные
-@st.cache_data(ttl=600)
+def _secret(name: str) -> str:
+    try:
+        return st.secrets.get(name, "") or os.environ.get(name, "")
+    except Exception:
+        return os.environ.get(name, "")
+
+
+@st.cache_data(ttl=600, show_spinner="Загружаю журнал агента из n8n…")
 def get_data():
+    """Онлайн: журнал из n8n через вебхук WF9 (обновляется раз в 10 минут).
+    Если вебхук не настроен или n8n не ответил — сохранённый снимок data/*.csv."""
+    url, token = _secret("METRICS_WEBHOOK_URL"), _secret("METRICS_TOKEN")
+    error = ""
+    if url and token:
+        try:
+            ex, ev, meta = M.load(live_events=M.fetch_live(url, token))
+            return ex, ev, meta, ""
+        except Exception as e:  # сеть, 403, n8n выключен после окончания пробного периода
+            error = f"{type(e).__name__}: {str(e)[:150]}"
     ex, ev, meta = M.load()
-    return ex, ev, meta
+    return ex, ev, meta, error
 
 
-ex_all, ev_all, meta = get_data()
+ex_all, ev_all, meta, live_error = get_data()
 
 with st.sidebar:
     st.header("Фильтры")
@@ -77,7 +94,11 @@ st.title("📊 Ежемесячный отчёт по статистике бл�
 updated = pd.to_datetime(meta.get("updated_at")) if meta.get("updated_at") else None
 c1, c2, c3 = st.columns([2, 2, 3])
 c1.markdown(f"**Период наблюдения:** {p_from} — {p_to} (по месяцам)")
-c2.markdown(f"**Данные обновлены:** {updated:%d.%m.%Y %H:%M} UTC" if updated is not None else "**Данные обновлены:** —")
+mode_txt = "🟢 онлайн из n8n, обновление раз в 10 мин" if meta.get("live") else "сохранённый снимок"
+c2.markdown((f"**Данные обновлены:** {updated:%d.%m.%Y %H:%M} UTC" if updated is not None else "**Данные обновлены:** —")
+            + f"  \n{mode_txt}")
+if live_error:
+    st.warning(f"n8n сейчас недоступен — показан сохранённый снимок данных. Причина: {live_error}")
 c3.markdown("**Источники:** журнал выполнений n8n и журнал событий агента `agent_events`"
             + (f" · [методика расчёта]({DOC_URL})" if DOC_URL else ""))
 st.caption("Июнь–ноябрь 2026 — **модельная история** (полые маркеры), декабрь 2026 — **реальные данные** агента "

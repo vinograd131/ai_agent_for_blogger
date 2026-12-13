@@ -50,10 +50,24 @@ def write_atomic(df: pd.DataFrame, name: str) -> None:
     tmp.replace(DATA / name)
 
 
+def from_webhook(url: str, token: str) -> int:
+    """Без API-ключа: журнал agent_events через вебхук WF9 (строки RUN заменяют журнал выполнений)."""
+    from metrics import fetch_live
+    ev = fetch_live(url, token).sort_values("ts")
+    write_atomic(ev, "real_events.csv")
+    meta = {"updated_at": datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"), "source": "n8n, вебхук WF9"}
+    (DATA / "meta.json").write_text(json.dumps(meta, ensure_ascii=False), encoding="utf-8")
+    print(f"Событий журнала: {len(ev)} (из них запусков RUN: {(ev['step'] == 'RUN').sum()}), обновлено {meta['updated_at']}")
+    return 0
+
+
 def main() -> int:
+    url, token = os.environ.get("METRICS_WEBHOOK_URL"), os.environ.get("METRICS_TOKEN")
+    if url and token:
+        return from_webhook(url, token)
     key = os.environ.get("N8N_API_KEY")
     if not key:
-        print("Нет переменной окружения N8N_API_KEY — создайте ключ в n8n (Settings → n8n API).")
+        print("Задайте METRICS_WEBHOOK_URL и METRICS_TOKEN (вебхук WF9) или N8N_API_KEY (REST API n8n, платный тариф).")
         return 1
     s = requests.Session()
     s.headers["X-N8N-API-KEY"] = key
