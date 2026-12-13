@@ -1,7 +1,7 @@
 """Расчёт бизнес-метрик процесса «Ежемесячный отчёт по статистике блогера».
 
 Один модуль на всё: его используют дашборд (app.py) и проверка документа
-(`python metrics.py --report` / `python metrics.py --check <документ.md>`),
+(`python metrics.py` / `python metrics.py --check <документ.md>`),
 поэтому цифры на дашборде и в документе совпадают.
 
 Входные данные (папка data/):
@@ -9,7 +9,9 @@
   events.csv     — журнал событий агента (Data Table agent_events): этап, статус, тип ошибки,
                    нужен ли человек, детали (метрики цикла F4, полнота данных и т. п.);
   meta.json      — дата и источник последней выгрузки.
-Колонка source: real — выгружено из n8n, model — модельная история (generate_history.py).
+Колонка source: real — выгружено из n8n, model — модельный пилот 30.11–08.12.2026 (generate_history.py).
+Период наблюдения — 30.11–13.12.2026 и далее по мере работы агента; графики по дням (freq="D"),
+карточки и сравнение с прошлым периодом — по неделям пн–вс (freq="W").
 """
 from __future__ import annotations
 
@@ -152,7 +154,7 @@ def clean_executions(ex: pd.DataFrame) -> pd.DataFrame:
     # Правила очистки: дубли по (workflow, execution_id) отбрасываются; без времени старта — не учитываются.
     ex = ex.drop_duplicates(["workflow", "execution_id"]).dropna(subset=["started_at"])
     ex["duration_s"] = (ex["stopped_at"] - ex["started_at"]).dt.total_seconds()
-    ex["month"] = ex["started_at"].dt.strftime("%Y-%m")
+    ex["day"] = ex["started_at"].dt.strftime("%Y-%m-%d")
     ex["is_production"] = ex["mode"].isin(PRODUCTION_MODES)
     return ex.sort_values("started_at").reset_index(drop=True)
 
@@ -185,7 +187,7 @@ def cycles(ev: pd.DataFrame) -> pd.DataFrame:
         rows.append({
             "cycle_id": cid,
             "report_month": cid.split("#")[0],
-            "period": start_ts.strftime("%Y-%m"),
+            "day": start_ts.strftime("%Y-%m-%d"),
             "source": g["source"].iloc[0],
             "start_ts": start_ts,
             "done_ts": done_ts,
@@ -256,7 +258,7 @@ def incidents(ex: pd.DataFrame, ev: pd.DataFrame) -> pd.DataFrame:
         "needs_human": True, "source": extra["source"],
     })
     inc = pd.concat([ev_err, extra], ignore_index=True).sort_values("time", ascending=False)
-    inc["month"] = inc["time"].dt.strftime("%Y-%m")
+    inc["day"] = inc["time"].dt.strftime("%Y-%m-%d")
     inc["n8n_url"] = inc.apply(_exec_url, axis=1)
     # Результаты разбора (заполняет PR после расследования): причина, действие, проверка.
     notes_path = DATA_DIR / "incident_notes.csv"
@@ -281,48 +283,81 @@ def _exec_url(r) -> str:
     return f"{N8N_BASE}/workflow/{wf}/executions/{r['execution_id']}"
 
 
-def reliability_by_month(ex: pd.DataFrame, inc: pd.DataFrame) -> pd.DataFrame:
-    """M7 и время ответа по месяцам. Учитываются только рабочие выполнения (webhook/trigger):
+FREQ_NAMES = {"D": "день", "W": "неделя"}
+
+
+def period_key(day: pd.Series, freq: str) -> pd.Series:
+    """Ключ периода из даты YYYY-MM-DD: сам день (D) или понедельник его недели (W)."""
+    if freq == "D":
+        return day
+    d = pd.to_datetime(day)
+    return (d - pd.to_timedelta(d.dt.day_of_week, unit="D")).dt.strftime("%Y-%m-%d")
+
+
+def period_label(key: str, freq: str) -> str:
+    d = pd.Timestamp(key)
+    if freq == "D":
+        return d.strftime("%d.%m")
+    return f"{d:%d.%m}–{d + pd.Timedelta(days=6):%d.%m}"
+
+
+def reliability(ex: pd.DataFrame, inc: pd.DataFrame, freq: str = "D") -> pd.DataFrame:
+    """M7 и время ответа по периодам. Учитываются только рабочие выполнения (webhook/trigger):
     ручные тестовые запуски из редактора n8n не отражают работу агента с людьми."""
     prod = ex[ex["is_production"] & (ex["workflow"] == "WF0")]
     failed_ids = set(inc.loc[inc["workflow"] == "WF0", "execution_id"])
-    g = prod.assign(failed=prod["execution_id"].isin(failed_ids)).groupby("month")
+    prod = prod.assign(failed=prod["execution_id"].isin(failed_ids), period=period_key(prod["day"], freq))
+    g = prod.groupby("period")
     out = pd.DataFrame({
         "runs": g.size(),
         "failed": g["failed"].sum(),
         "p95_s": g["duration_s"].quantile(0.95).round(1),
         "median_s": g["duration_s"].median().round(1),
-        "source": g["source"].first(),
+        "source": g["source"].agg(_source_mix),
     })
     out["M7"] = (out["failed"] / out["runs"] * 100).round(1)
     return out.reset_index()
 
 
-# ---------------------------------------------------------------- сводка по месяцам
+def _source_mix(s: pd.Series) -> str:
+    """real / model / mixed — если в периоде есть и модельные, и реальные данные."""
+    u = set(s.dropna())
+    return u.pop() if len(u) == 1 else ("mixed" if u else "")
 
-def monthly(ex: pd.DataFrame, ev: pd.DataFrame) -> pd.DataFrame:
-    """Таблица «месяц × метрика» — её показывают карточки, графики и документ."""
+
+# ---------------------------------------------------------------- сводка по периодам
+
+def table(ex: pd.DataFrame, ev: pd.DataFrame, freq: str = "D") -> pd.DataFrame:
+    """Таблица «период × метрика» — её показывают карточки (W), графики (D) и документ (W и D).
+    Процессные метрики относятся к периоду запуска цикла; значение периода — среднее по его циклам."""
     cm = cycle_metrics(cycles(ev))
-    proc = cm.groupby("period")[["M1", "M2", "M3", "M4", "M5", "M6", "M8"]].mean().round(1)
-    proc["source"] = cm.groupby("period")["source"].first()
-    rel = reliability_by_month(ex, incidents(ex, ev)).set_index("month")
+    if len(cm):
+        cm = cm.assign(period=period_key(cm["day"], freq))
+        proc = cm.groupby("period")[["M1", "M2", "M3", "M4", "M5", "M6", "M8"]].mean().round(1)
+        proc["source"] = cm.groupby("period")["source"].agg(_source_mix)
+    else:
+        proc = pd.DataFrame(columns=["M1", "M2", "M3", "M4", "M5", "M6", "M8", "source"])
+    rel = reliability(ex, incidents(ex, ev), freq).set_index("period")
     out = proc.join(rel[["M7", "runs", "failed", "p95_s"]], how="outer")
-    out["source"] = out["source"].fillna(rel["source"])
-    return out.sort_index().reset_index(names="period")
+    src = pd.concat([proc["source"], rel["source"]], axis=1).apply(lambda r: _source_mix(pd.Series(list(r))), axis=1)
+    out["source"] = src.reindex(out.index)
+    out = out.sort_index().reset_index(names="period")
+    out["label"] = out["period"].map(lambda k: period_label(k, freq))
+    return out
 
 
-def summary(ex: pd.DataFrame, ev: pd.DataFrame) -> pd.DataFrame:
-    """Последнее значение каждой метрики, прошлый период и зона относительно цели."""
-    mo = monthly(ex, ev)
+def summary(ex: pd.DataFrame, ev: pd.DataFrame, freq: str = "W") -> pd.DataFrame:
+    """Последнее значение каждой метрики (за последнюю неделю с данными), прошлый период и зона."""
+    mo = table(ex, ev, freq)
     rows = []
     for code, t in TARGETS.items():
-        s = mo[["period", code, "source"]].dropna(subset=[code])
+        s = mo[["period", "label", code, "source"]].dropna(subset=[code])
         cur = s.iloc[-1] if len(s) else None
         prev = s.iloc[-2] if len(s) > 1 else None
         val = None if cur is None else float(cur[code])
         rows.append({
             "code": code, "group": t.group, "name": t.name, "unit": t.unit,
-            "period": None if cur is None else cur["period"],
+            "period": None if cur is None else cur["label"],
             "source": None if cur is None else cur["source"],
             "value": val,
             "prev": None if prev is None else float(prev[code]),
@@ -340,22 +375,25 @@ def _fmt(v) -> str:
     return f"{v:g}".replace(".", ",")
 
 
-def report_markdown(ex, ev) -> str:
-    mo = monthly(ex, ev)
+SRC_DOC = {"real": "реальные", "model": "модельные", "mixed": "модельные + реальные"}
+
+
+def report_markdown(ex, ev, freq: str = "W") -> str:
+    mo = table(ex, ev, freq)
     codes = list(TARGETS)
-    head = "| Период | Данные | " + " | ".join(f"{c} {TARGETS[c].name}, {TARGETS[c].unit}" for c in codes) + " |"
+    name = "Неделя (пн–вс)" if freq == "W" else "День"
+    head = f"| {name} | Данные | " + " | ".join(f"{c} {TARGETS[c].name}, {TARGETS[c].unit}" for c in codes) + " |"
     sep = "|" + "---|" * (len(codes) + 2)
     lines = [head, sep]
     for _, r in mo.iterrows():
-        src = "реальные" if r["source"] == "real" else "модельные"
-        lines.append(f"| {r['period']} | {src} | " + " | ".join(_fmt(r[c]) for c in codes) + " |")
+        lines.append(f"| {r['label']} | {SRC_DOC.get(r['source'], '')} | " + " | ".join(_fmt(r[c]) for c in codes) + " |")
     return "\n".join(lines)
 
 
 def check_document(ex, ev, doc: Path) -> int:
-    """Сверяет, что таблица «месяц × метрика» в документе совпадает с расчётом."""
+    """Сверяет, что таблицы «неделя × метрика» и «день × метрика» в документе совпадают с расчётом."""
     text = doc.read_text(encoding="utf-8")
-    expected = report_markdown(ex, ev).splitlines()[2:]
+    expected = report_markdown(ex, ev, "W").splitlines()[2:] + report_markdown(ex, ev, "D").splitlines()[2:]
     missing = [ln for ln in expected if ln not in text]
     for ln in missing:
         print("НЕ НАЙДЕНО В ДОКУМЕНТЕ:", ln)
@@ -369,7 +407,9 @@ if __name__ == "__main__":
     if len(sys.argv) > 2 and sys.argv[1] == "--check":
         sys.exit(check_document(ex, ev, Path(sys.argv[2])))
     print(f"Данные на {meta.get('updated_at', '?')}")
-    print(report_markdown(ex, ev))
+    print(report_markdown(ex, ev, "W"))
+    print()
+    print(report_markdown(ex, ev, "D"))
     print()
     print(summary(ex, ev).to_string(index=False))
     inc = incidents(ex, ev)

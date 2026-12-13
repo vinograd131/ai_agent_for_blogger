@@ -25,7 +25,7 @@ GOOD, WARN, BAD, GREY = "#0aac23", "#fbb315", "#dc3c3d", "#9c9c9c"
 TEXT, TEXT2, GRID = "#191919", "#666666", "#ececec"
 ZONE = {"ok": ("✅", "в норме", GOOD), "warn": ("⚠️", "внимание", WARN), "bad": ("⛔", "критично", BAD),
         "nodata": ("⏳", "нет данных", GREY)}
-SRC = {"real": "реальные (n8n)", "model": "модельные"}
+SRC = {"real": "реальные (n8n)", "model": "модельные (пилот)", "mixed": "модельные + реальные"}
 
 st.set_page_config(page_title="Мониторинг отчёта блогера и ИИ-агента", page_icon="📊", layout="wide")
 st.markdown(f"""
@@ -70,33 +70,36 @@ with st.sidebar:
         get_data.clear()
         st.rerun()
     st.header("Фильтры")
-    show_model = st.toggle("Показывать модельную историю", value=True,
-                           help="Июнь–ноябрь 2026 — модельные данные (generate_history.py), "
-                                "декабрь — реальная работа агента в n8n.")
+    show_model = st.toggle("Показывать модельный пилот", value=True,
+                           help="30.11–08.12.2026 — модельный пилот (generate_history.py), "
+                                "с 09.12.2026 — реальная работа агента в n8n.")
     ex = ex_all if show_model else ex_all[ex_all["source"] == "real"]
     ev = ev_all if show_model else ev_all[ev_all["source"] == "real"]
-    months = sorted(set(ex["month"]) | set(ev["ts"].dt.strftime("%Y-%m")))
-    if len(months) > 1:
-        p_from, p_to = st.select_slider("Период наблюдения (месяц)", options=months, value=(months[0], months[-1]))
+    days = sorted(set(ex["day"]) | set(ev["ts"].dt.strftime("%Y-%m-%d")))
+    if len(days) > 1:
+        p_from, p_to = st.select_slider("Период наблюдения (день)", options=days, value=(days[0], days[-1]),
+                                        format_func=lambda d: f"{pd.Timestamp(d):%d.%m.%Y}")
     else:
-        p_from = p_to = months[0] if months else ""
-    ex = ex[(ex["month"] >= p_from) & (ex["month"] <= p_to)]
-    ev = ev[(ev["ts"].dt.strftime("%Y-%m") >= p_from) & (ev["ts"].dt.strftime("%Y-%m") <= p_to)]
+        p_from = p_to = days[0] if days else ""
+    ex = ex[(ex["day"] >= p_from) & (ex["day"] <= p_to)]
+    ev = ev[(ev["ts"].dt.strftime("%Y-%m-%d") >= p_from) & (ev["ts"].dt.strftime("%Y-%m-%d") <= p_to)]
     st.divider()
     st.caption("Цвета зон: ✅ в норме · ⚠️ внимание · ⛔ критично · ⏳ нет данных. "
                "Цели и границы — из TO-BE-модели процесса (ДЗ 1).")
 
-mo = M.monthly(ex, ev)
-summ = M.summary(ex, ev)
+day_t = M.table(ex, ev, "D")      # графики — по дням
+summ = M.summary(ex, ev, "W")     # карточки — последняя неделя к предыдущей
 inc = M.incidents(ex, ev)
 cm = M.cycle_metrics(M.cycles(ev)) if len(ev) else pd.DataFrame()
-rel = M.reliability_by_month(ex, inc)
+rel = M.reliability(ex, inc, "D")
+rel["label"] = rel["period"].map(lambda k: M.period_label(k, "D"))
+fmt_day = lambda d: f"{pd.Timestamp(d):%d.%m.%Y}" if d else "—"  # noqa: E731
 
 # ------------------------------------------------------------------ шапка
 st.title("📊 Ежемесячный отчёт по статистике блогера — процесс и ИИ-агент")
 updated = pd.to_datetime(meta.get("updated_at")) if meta.get("updated_at") else None
 c1, c2, c3 = st.columns([2, 2, 3])
-c1.markdown(f"**Период наблюдения:** {p_from} — {p_to} (по месяцам)")
+c1.markdown(f"**Период наблюдения:** {fmt_day(p_from)} — {fmt_day(p_to)}  \nграфики по дням, карточки — неделя (пн–вс) к прошлой неделе")
 mode_txt = "🟢 онлайн из n8n, обновление раз в 10 мин" if meta.get("live") else "сохранённый снимок"
 c2.markdown((f"**Данные обновлены:** {updated:%d.%m.%Y %H:%M} UTC" if updated is not None else "**Данные обновлены:** —")
             + f"  \n{mode_txt}")
@@ -104,8 +107,9 @@ if live_error:
     st.warning(f"n8n сейчас недоступен — показан сохранённый снимок данных. Причина: {live_error}")
 c3.markdown("**Источники:** журнал выполнений n8n и журнал событий агента `agent_events`"
             + (f" · [методика расчёта]({DOC_URL})" if DOC_URL else ""))
-st.caption("Июнь–ноябрь 2026 — **модельная история** (полые маркеры), декабрь 2026 — **реальные данные** агента "
-           "(заливка). Процессные метрики считаются по циклу отчёта и относятся к месяцу его запуска.")
+st.caption("30.11–08.12.2026 — **модельный пилот** (полые маркеры), с 09.12.2026 — **реальные данные** агента из n8n "
+           "(заливка). Процессные метрики считаются по циклу отчёта и относятся к дню его запуска; "
+           "за неделю — среднее по циклам недели.")
 
 # ------------------------------------------------------------------ 1. Общее состояние
 st.header("1. Общее состояние")
@@ -122,14 +126,14 @@ def fmt(v, unit=""):
 
 def delta_html(row) -> str:
     if row["prev"] is None or pd.isna(row["prev"]) or row["value"] is None:
-        return "нет прошлого периода"
+        return "нет прошлой недели"
     d = row["value"] - row["prev"]
     if abs(d) < 1e-9:
-        return "= без изменений к прошлому периоду"
+        return "= без изменений к прошлой неделе"
     better = (d > 0) == M.TARGETS[row["code"]].higher_is_better
     arrow = "▲" if d > 0 else "▼"
     word = "лучше" if better else "хуже"
-    return f"{arrow} {fmt(abs(d))} к прошлому периоду ({word})"
+    return f"{arrow} {fmt(abs(d))} к прошлой неделе ({word})"
 
 
 def card(row):
@@ -142,7 +146,7 @@ def card(row):
 <div class="v">{fmt(row['value'])} <span class="u">{row['unit']}</span></div>
 <div class="s"><span class="badge">{icon} {label}</span> цель {fmt(t.target)} · норма {sign} {fmt(t.warn)} {row['unit']}</div>
 <div class="s">{delta_html(row)}</div>
-<div class="s">период {row['period'] or '—'} · {src}</div></div>""", unsafe_allow_html=True)
+<div class="s">неделя {row['period'] or '—'} · {src}</div></div>""", unsafe_allow_html=True)
 
 
 groups = ["Результативность", "Качество", "Эффективность", "Надёжность агента"]
@@ -159,20 +163,26 @@ st.subheader("🔔 Требует внимания человека")
 attention = []
 for _, r in summ[summ["zone"].isin(["warn", "bad"])].iterrows():
     attention.append(f"{ZONE[r['zone']][0]} **{r['code']} {r['name']}** = {fmt(r['value'])} {r['unit']} "
-                     f"(граница {fmt(r['warn'])}) за {r['period']}")
-recent = inc[(inc["month"] == p_to) & inc["needs_human"]] if len(inc) else inc
+                     f"(граница {fmt(r['warn'])}) за неделю {r['period']}")
+week_from = (pd.Timestamp(p_to) - pd.Timedelta(days=pd.Timestamp(p_to).dayofweek)).strftime("%Y-%m-%d") if p_to else ""
+week_txt = M.period_label(week_from, "W") if week_from else "—"
+recent = inc[(inc["day"] >= week_from) & inc["needs_human"]] if len(inc) else inc
 pending = recent[recent["cause"].fillna("") == ""] if len(recent) else recent
 if len(pending):
-    attention.append(f"⛔ Сбоев агента за {p_to}, которые ждут разбора: **{len(pending)}** — см. журнал (раздел 4)")
+    attention.append(f"⛔ Сбоев агента за неделю {week_txt}, которые ждут разбора: **{len(pending)}** — см. журнал (раздел 4)")
 elif len(recent):
-    attention.append(f"✅ Сбоев агента за {p_to}: {len(recent)}, все разобраны — см. журнал (раздел 4)")
+    attention.append(f"✅ Сбоев агента за неделю {week_txt}: {len(recent)}, все разобраны — см. журнал (раздел 4)")
 rep = inc[inc["repeated"]]
 if len(rep):
-    since = (pd.Period(p_to, "M") - 1).strftime("%Y-%m")  # актуальны повторы за последние 2 месяца периода
-    for (et, stp), g in rep[rep["month"] >= since].groupby(["error_type", "step"]):
-        n = int(((inc["error_type"] == et) & (inc["step"] == stp)).sum())
-        attention.append(f"⚠️ **Повторяющаяся ошибка** `{et}` на этапе «{stp}»: {n} случаев, "
-                         f"последний {g['time'].max():%d.%m.%Y} — нужна доработка агента")
+    since = (pd.Timestamp(p_to) - pd.Timedelta(days=13)).strftime("%Y-%m-%d")  # повторы за последние 14 дней
+    for (et, stp), g in rep[rep["day"] >= since].groupby(["error_type", "step"]):
+        same = inc[(inc["error_type"] == et) & (inc["step"] == stp)]
+        head = (f"**Повторяющаяся ошибка** `{et}` на этапе «{stp}»: {len(same)} случаев, "
+                f"последний {g['time'].max():%d.%m.%Y}")
+        if (same["action"].fillna("") != "").all():  # по всем случаям есть разбор с действием — доработка сделана
+            attention.append(f"✅ {head} — агент доработан: {same['action'].iloc[0]}")
+        else:
+            attention.append(f"⚠️ {head} — нужна доработка агента")
 open_cycles = cm[~cm["closed"] & ~cm["superseded"]] if len(cm) else cm
 if len(open_cycles):
     open_c = open_cycles.iloc[-1]
@@ -185,12 +195,13 @@ else:
 
 # ------------------------------------------------------------------ 2. Процесс
 st.header("2. Процесс: результативность, качество, эффективность")
-st.caption("Линия — значение по месяцам; пунктир — цель; фон — зоны: зелёная (норма), жёлтая (внимание), красная (критично).")
+st.caption("Точка — день, в который запущен цикл отчёта (в дни без циклов точек нет); пунктир — цель; "
+           "фон — зоны: зелёная (норма), жёлтая (внимание), красная (критично).")
 
 
 def trend(code: str, data: pd.DataFrame, height=260):
     t = M.TARGETS[code]
-    d = data[["period", code, "source"]].dropna(subset=[code])
+    d = data[["label", code, "source"]].dropna(subset=[code])
     fig = go.Figure()
     if d.empty:
         fig.add_annotation(text="нет данных за период", showarrow=False, font=dict(color=TEXT2))
@@ -211,13 +222,13 @@ def trend(code: str, data: pd.DataFrame, height=260):
                       annotation_text=f"цель {fmt(t.target)}", annotation_position="top left",
                       annotation_font=dict(size=11, color=TEXT2))
         fig.add_trace(go.Scatter(
-            x=d["period"], y=d[code], mode="lines+markers", line=dict(color=BLUE, width=2),
+            x=d["label"], y=d[code], mode="lines+markers", line=dict(color=BLUE, width=2),
             marker=dict(size=9, color=[BLUE if s == "real" else "white" for s in d["source"]],
                         line=dict(color=BLUE, width=2)),
             customdata=[SRC.get(s, s) for s in d["source"]],
             hovertemplate="%{x}: <b>%{y}</b> " + t.unit + "<br>%{customdata}<extra></extra>", showlegend=False))
         last = d.iloc[-1]
-        fig.add_annotation(x=last["period"], y=last[code], text=f"<b>{fmt(last[code])}</b>", showarrow=False,
+        fig.add_annotation(x=last["label"], y=last[code], text=f"<b>{fmt(last[code])}</b>", showarrow=False,
                            yshift=14, font=dict(color=TEXT, size=12))
         fig.update_yaxes(range=[lo, hi])
     fig.update_layout(title=dict(text=f"{code} · {t.name}, {t.unit}", font=dict(size=14, color=TEXT)),
@@ -231,14 +242,14 @@ def trend(code: str, data: pd.DataFrame, height=260):
 for row_codes in (["M1", "M2", "M3"], ["M4", "M5", "M6"]):
     cols = st.columns(3)
     for col, code in zip(cols, row_codes):
-        col.plotly_chart(trend(code, mo), use_container_width=True)
+        col.plotly_chart(trend(code, day_t), use_container_width=True)
         col.caption(M.TARGETS[code].what)
 
 with st.expander("Циклы отчёта — исходные данные для M1–M6, M8"):
     if len(cm):
         cm = cm.assign(state=cm.apply(lambda r: "✅ согласован" if r["closed"] else
                                       ("↻ заменён перезапуском" if r["superseded"] else "⏳ в работе"), axis=1))
-        show = cm[["report_month", "state", "period", "source", "start_ts", "done_ts", "cycle_hours", "pubs_total",
+        show = cm[["report_month", "state", "day", "source", "start_ts", "done_ts", "cycle_hours", "pubs_total",
                    "pubs_with_metrics", "rework_rounds", "rubrics_total", "rubrics_agreed", "qa_mismatches",
                    "data_fixes", "escalations", "errors", "M1", "M2", "M3", "M4", "M5", "M6", "M8"]].copy()
         show["source"] = show["source"].map(SRC)
@@ -259,25 +270,25 @@ k[1].metric("Неуспешных выполнений", f"{n_failed}", help="П
 k[2].metric("Доля неуспешных (M7)", f"{fmt(rate)} %", help="Цель ≤ 5 %, критично > 10 %")
 k[3].metric("Требуют человека", f"{int(inc['needs_human'].sum())}", help="Сбои, после которых нужен /retry или разбор PR")
 k[4].metric("p95 времени ответа", f"{fmt(p95)} с", help=f"Цель ≤ {fmt(M.LATENCY_P95_TARGET_S)} с")
-st.caption(f"За период {p_from} — {p_to}. Карточки считаются по журналу сбоев (раздел 4): "
+st.caption(f"За период {fmt_day(p_from)} — {fmt_day(p_to)}. Карточки считаются по журналу сбоев (раздел 4): "
            f"{len(inc)} записей, из них по WF0 — {n_failed}.")
 
 a, b = st.columns(2)
 with a:
     fig = go.Figure()
-    fig.add_bar(x=rel["month"], y=rel["runs"] - rel["failed"], name="успешные", marker_color=BLUE_LIGHT,
+    fig.add_bar(x=rel["label"], y=rel["runs"] - rel["failed"], name="успешные", marker_color=BLUE_LIGHT,
                 hovertemplate="%{x}: %{y} успешных<extra></extra>")
-    fig.add_bar(x=rel["month"], y=rel["failed"], name="неуспешные ⛔", marker_color=BAD,
+    fig.add_bar(x=rel["label"], y=rel["failed"], name="неуспешные ⛔", marker_color=BAD,
                 text=[f"{int(f)} · {fmt(r)} %" if f else "" for f, r in zip(rel["failed"], rel["M7"])],
                 textposition="outside", hovertemplate="%{x}: %{y} неуспешных<extra></extra>")
     fig.update_layout(barmode="stack", bargap=0.35, height=300, plot_bgcolor="white",
-                      title=dict(text="Выполнения WF0 по месяцам, шт. (подпись — число и доля сбоев)", font=dict(size=14)),
+                      title=dict(text="Выполнения WF0 по дням, шт. (подпись — число и доля сбоев)", font=dict(size=14)),
                       margin=dict(l=10, r=10, t=40, b=10), legend=dict(orientation="h", y=-0.15))
     fig.update_xaxes(type="category")
     fig.update_yaxes(gridcolor=GRID)
     st.plotly_chart(fig, use_container_width=True)
 with b:
-    st.plotly_chart(trend("M7", mo, height=300), use_container_width=True)
+    st.plotly_chart(trend("M7", day_t, height=300), use_container_width=True)
 
 a, b = st.columns(2)
 with a:
@@ -301,10 +312,10 @@ with b:
     fig.add_hrect(y0=0, y1=M.LATENCY_P95_TARGET_S, fillcolor=GOOD, opacity=0.08, line_width=0)
     fig.add_hline(y=M.LATENCY_P95_TARGET_S, line_dash="dash", line_color=TEXT2,
                   annotation_text=f"цель ≤ {fmt(M.LATENCY_P95_TARGET_S)} с", annotation_position="top left")
-    fig.add_scatter(x=rel["month"], y=rel["p95_s"], mode="lines+markers", line=dict(color=BLUE, width=2),
+    fig.add_scatter(x=rel["label"], y=rel["p95_s"], mode="lines+markers", line=dict(color=BLUE, width=2),
                     marker=dict(size=9), name="p95", hovertemplate="%{x}: p95 %{y} с<extra></extra>")
     fig.update_layout(height=320, plot_bgcolor="white", margin=dict(l=10, r=10, t=40, b=10), showlegend=False,
-                      title=dict(text="Время ответа агента, p95, с (95 % запросов быстрее)", font=dict(size=14)))
+                      title=dict(text="Время ответа агента по дням, p95, с (95 % запросов быстрее)", font=dict(size=14)))
     fig.update_xaxes(type="category")
     fig.update_yaxes(gridcolor=GRID, rangemode="tozero")
     st.plotly_chart(fig, use_container_width=True)
@@ -391,11 +402,12 @@ with st.expander("Определения метрик, цели и границ�
         "- **M2** = рубрики, согласованные кнопкой / все рубрики × 100 %.\n"
         "- **M3** = число возвратов выводов на доработку (D4 → D5/D6).\n"
         "- **M4** = предупреждения контролёров цифр QA1/QA2 + исправления данных E9–E10.\n"
-        "- **M5** = публикации с метриками / все публикации месяца × 100 %.\n"
+        "- **M5** = публикации с метриками / все публикации отчётного месяца × 100 %.\n"
         f"- **M6** = {M.PR_MIN_BASE} мин + {M.PR_MIN_PER_ROUND} мин × круг доработки + {M.PR_MIN_PER_ESCALATION} мин × эскалация "
         f"+ {M.PR_MIN_PER_FIX} мин × исправление + {M.PR_MIN_PER_INCIDENT} мин × сбой ИИ (норматив; AS-IS — 90–120 мин).\n"
         "- **M7** = неуспешные рабочие выполнения WF0 / все рабочие выполнения × 100 %.\n"
         "- **M8** = события цикла с пометкой «нужен человек» (эскалации, молчание блогера, сбои).\n"
-        "- Месяц процессных метрик — месяц запуска цикла; незакрытый цикл не входит в M1–M3, M6.")
+        "- Процессные метрики относятся к дню запуска цикла, за неделю — среднее по циклам недели; "
+        "незакрытый цикл не входит в M1–M4, M6, M8; цикл, перезапущенный новым /report, помечается «заменён».")
     if DOC_URL:
         st.markdown(f"Полное описание: [документ с методикой]({DOC_URL}).")
