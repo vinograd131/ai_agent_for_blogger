@@ -1,0 +1,16 @@
+ts,execution_id,workflow,cycle_id,route,step,event,status,error_type,needs_human,details,source
+2026-12-09T15:16:47.731Z,backfill,WF0,,,R,назначена роль demo,ok,,False,{},real
+2026-12-09T15:21:06.134Z,backfill,WF0,2026-11#1796829666134,,B1–B13,"данные проверены, отчёт рассчитан: 28 публикаций, 2 аномалии",cycle_start,,False,"{""pubs_total"":28,""pubs_with_metrics"":28,""anomalies"":2}",real
+2026-12-09T15:22:01.212Z,backfill,WF0,2026-11#1796829666134,,QA,"контролёр: незнакомых цифр 0, рубрик без вывода 1",warning,qa_mismatch,False,"{""unknown_numbers"":0,""rubrics_without_conclusion"":1}",real
+2026-12-09T15:23:06.780Z,backfill,WF0,2026-11#1796829666134,,D4,PR вернул на доработку,rework,,False,{},real
+2026-12-09T15:23:30.298Z,backfill,WF0,2026-11#1796829666134,,D5,комментарий PR: сделай сводку для блогера в одно предложение,ok,,False,{},real
+2026-12-09T15:23:47.480Z,backfill,WF0,2026-11#1796829666134,,QA,"контролёр: незнакомых цифр 0, рубрик без вывода 1",warning,qa_mismatch,False,"{""unknown_numbers"":0,""rubrics_without_conclusion"":1}",real
+2026-12-09T15:24:02.112Z,backfill,WF0,2026-11#1796829666134,,D4,"PR утвердил выводы, сводка отправлена блогеру",ok,,False,{},real
+2026-12-09T15:24:20.937Z,backfill,WF0,2026-11#1796829666134,,E8,согласовано: Разборы составов,ok,,False,{},real
+2026-12-09T15:24:23.758Z,backfill,WF0,2026-11#1796829666134,,E8,согласовано: Влоги,ok,,False,{},real
+2026-12-09T15:24:25.413Z,backfill,WF0,2026-11#1796829666134,,E8,согласовано: Закулисье,ok,,False,{},real
+2026-12-09T15:24:26.958Z,backfill,WF0,2026-11#1796829666134,,E8,согласовано: Советы по уходу,ok,,False,{},real
+2026-12-09T15:24:28.891Z,backfill,WF0,2026-11#1796829666134,,E11,спорная рубрика: Коллаборации,escalation,disputed_rubric,True,{},real
+2026-12-09T15:24:28.901Z,backfill,WF0,2026-11#1796829666134,,F1–F5,отчёт согласован и зафиксирован,cycle_done,,False,"{""cycle_minutes"":3,""rework_rounds"":1,""disputes"":1,""data_fixes"":0,""blogger_questions"":0,""rubrics_total"":5,""rubrics_agreed"":4}",real
+2026-12-13T10:43:22.558Z,58,WF0,2026-11#1797158602558,report,B1–B13,"данные проверены, отчёт рассчитан: 28 публикаций, 2 аномалии",cycle_start,,False,"{""pubs_total"":28,""pubs_with_metrics"":28,""anomalies"":2}",real
+2026-12-13T10:43:30.803Z,58,WF0,2026-11#1797158602558,report,ERR,"сбой ИИ-шага: ""Bad request - please check your parameters""",error,ai_step_failure,True,{},real

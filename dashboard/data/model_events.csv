@@ -1,0 +1,114 @@
+ts,execution_id,workflow,cycle_id,route,step,event,status,error_type,needs_human,details,source
+2026-06-17T09:03:25.017Z,m2,WF0,2026-05#1781686800000,report,ERR,"сбой ИИ-шага: {""message"":""Request timed out after 60000 ms"",""name"":""NodeApiError""}",error,ai_timeout,True,{},model
+2026-06-17T09:07:03.656Z,m1,WF0,2026-05#1781686800000,report,ERR,"сбой ИИ-шага: {""message"":""Request timed out after 60000 ms"",""name"":""NodeApiError""}",error,ai_timeout,True,{},model
+2026-06-17T10:25:59.882Z,m3,WF0,2026-05#1781686800000,report,B1–B13,"данные проверены, отчёт рассчитан: 24 публикаций, 2 аномалии",cycle_start,,False,"{""pubs_total"": 26, ""pubs_with_metrics"": 24, ""anomalies"": 2}",model
+2026-06-17T10:26:27.882Z,m3,WF0,2026-05#1781686800000,report,QA,"контролёр: незнакомых цифр 2, рубрик без вывода 0",warning,qa_mismatch,False,"{""unknown_numbers"": 2, ""rubrics_without_conclusion"": 0}",model
+2026-06-17T22:14:56.307Z,m4,WF0,2026-05#1781686800000,pr_button,D4,PR вернул на доработку,rework,,False,{},model
+2026-06-17T22:18:26.700Z,m5,WF0,2026-05#1781686800000,pr_comment,D5,комментарий PR: уточнить вывод по рубрике,ok,,False,{},model
+2026-06-18T08:53:02.154Z,m9,WF0,,,E1 Сводка блогеру с кнопками,Bad Request: message is too long,error,workflow_crash,True,"{""mode"": ""webhook"", ""error_name"": ""NodeApiError""}",model
+2026-06-18T11:17:04.213Z,m6,WF0,2026-05#1781686800000,pr_button,D4,PR вернул на доработку,rework,,False,{},model
+2026-06-18T11:23:49.062Z,m7,WF0,2026-05#1781686800000,pr_comment,D5,комментарий PR: уточнить вывод по рубрике,ok,,False,{},model
+2026-06-19T00:26:06.658Z,m8,WF0,2026-05#1781686800000,pr_button,D4,"PR утвердил выводы, сводка отправлена блогеру",ok,,False,{},model
+2026-06-19T18:03:59.862Z,m14,WF0,2026-05#1781686800000,blogger_text,E5,реплика блогера: question,ok,,False,{},model
+2026-06-19T18:04:17.862Z,m14,WF0,2026-05#1781686800000,blogger_text,QA2,"ответ блогеру, незнакомых цифр 0",ok,,False,{},model
+2026-06-19T18:36:38.993Z,m12,WF0,2026-05#1781686800000,blogger_text,E5,реплика блогера: question,ok,,False,{},model
+2026-06-19T18:36:56.993Z,m12,WF0,2026-05#1781686800000,blogger_text,QA2,"ответ блогеру, незнакомых цифр 0",ok,,False,{},model
+2026-06-20T09:03:58.029Z,m10,WF0,2026-05#1781686800000,status,E3,напоминание блогеру,reminder,,False,{},model
+2026-06-20T11:04:59.231Z,m17,WF0,2026-05#1781686800000,blogger_text,E9–E10,исправлены просмотры по замечанию блогера,data_fix,data_mismatch,False,{},model
+2026-06-20T22:29:42.057Z,m16,WF0,2026-05#1781686800000,blogger_text,E9–E10,исправлены просмотры по замечанию блогера,data_fix,data_mismatch,False,{},model
+2026-06-21T11:23:04.276Z,m11,WF0,2026-05#1781686800000,status,E4,эскалация PR: блогер молчит,escalation,blogger_silent,True,{},model
+2026-06-21T14:03:03.677Z,m19,WF0,2026-05#1781686800000,rubric_button,E11,спорная рубрика: Влоги,escalation,disputed_rubric,True,{},model
+2026-06-21T23:27:28.503Z,m13,WF0,2026-05#1781686800000,blogger_text,E5,реплика блогера: question,ok,,False,{},model
+2026-06-21T23:27:46.503Z,m13,WF0,2026-05#1781686800000,blogger_text,QA2,"ответ блогеру, незнакомых цифр 0",ok,,False,{},model
+2026-06-22T01:43:53.158Z,m18,WF0,2026-05#1781686800000,rubric_button,E11,спорная рубрика: Разборы составов,escalation,disputed_rubric,True,{},model
+2026-06-22T04:50:59.135Z,m20,WF0,2026-05#1781686800000,rubric_button,E8,согласовано: Закулисье,ok,,False,{},model
+2026-06-22T06:04:30.425Z,m15,WF0,2026-05#1781686800000,blogger_text,E5,реплика блогера: question,ok,,False,{},model
+2026-06-22T06:04:48.425Z,m15,WF0,2026-05#1781686800000,blogger_text,QA2,"ответ блогеру, незнакомых цифр 0",ok,,False,{},model
+2026-06-22T11:57:16.256Z,m21,WF0,2026-05#1781686800000,rubric_button,E8,согласовано: Советы по уходу,ok,,False,{},model
+2026-06-22T20:00:01.000Z,m22,WF0,2026-05#1781686800000,rubric_button,F1–F5,отчёт согласован и зафиксирован,cycle_done,,False,"{""cycle_minutes"": 7860, ""rework_rounds"": 2, ""disputes"": 2, ""data_fixes"": 2, ""blogger_questions"": 4, ""rubrics_total"": 4, ""rubrics_agreed"": 2}",model
+2026-07-17T09:01:38.158Z,m48,WF0,2026-06#1784278800000,report,ERR,"сбой ИИ-шага: {""message"":""Request timed out after 60000 ms"",""name"":""NodeApiError""}",error,ai_timeout,True,{},model
+2026-07-17T09:04:54.147Z,m49,WF0,2026-06#1784278800000,report,ERR,"сбой ИИ-шага: {""message"":""Request timed out after 60000 ms"",""name"":""NodeApiError""}",error,ai_timeout,True,{},model
+2026-07-17T10:03:25.050Z,m51,WF0,2026-06#1784278800000,report,B1–B13,"данные проверены, отчёт рассчитан: 26 публикаций, 2 аномалии",cycle_start,,False,"{""pubs_total"": 27, ""pubs_with_metrics"": 26, ""anomalies"": 2}",model
+2026-07-17T10:03:53.050Z,m51,WF0,2026-06#1784278800000,report,QA,"контролёр: незнакомых цифр 2, рубрик без вывода 0",warning,qa_mismatch,False,"{""unknown_numbers"": 2, ""rubrics_without_conclusion"": 0}",model
+2026-07-17T19:27:24.581Z,m52,WF0,2026-06#1784278800000,pr_button,D4,PR вернул на доработку,rework,,False,{},model
+2026-07-17T19:33:38.594Z,m53,WF0,2026-06#1784278800000,pr_comment,D5,комментарий PR: уточнить вывод по рубрике,ok,,False,{},model
+2026-07-18T16:16:14.128Z,m54,WF0,2026-06#1784278800000,pr_button,D4,"PR утвердил выводы, сводка отправлена блогеру",ok,,False,{},model
+2026-07-18T19:52:43.006Z,m55,WF0,,,D1 Пакет на проверку PR,Bad Request: message is too long,error,workflow_crash,True,"{""mode"": ""webhook"", ""error_name"": ""NodeApiError""}",model
+2026-07-19T11:09:43.362Z,m58,WF0,2026-06#1784278800000,blogger_text,E5,реплика блогера: question,ok,,False,{},model
+2026-07-19T11:10:01.362Z,m58,WF0,2026-06#1784278800000,blogger_text,QA2,"ответ блогеру, незнакомых цифр 0",ok,,False,{},model
+2026-07-19T18:12:30.352Z,m56,WF0,2026-06#1784278800000,status,E3,напоминание блогеру,reminder,,False,{},model
+2026-07-20T03:25:03.617Z,m50,WF0,2026-06#1784278800000,pr_comment,ERR,"сбой ИИ-шага: {""message"":""Request timed out after 60000 ms"",""name"":""NodeApiError""}",error,ai_timeout,True,{},model
+2026-07-20T11:28:34.132Z,m62,WF0,2026-06#1784278800000,rubric_button,E8,согласовано: Закулисье,ok,,False,{},model
+2026-07-20T15:04:51.384Z,m57,WF0,2026-06#1784278800000,status,E4,эскалация PR: блогер молчит,escalation,blogger_silent,True,{},model
+2026-07-20T18:09:32.556Z,m61,WF0,2026-06#1784278800000,rubric_button,E8,согласовано: Влоги,ok,,False,{},model
+2026-07-20T19:50:50.969Z,m63,WF0,2026-06#1784278800000,rubric_button,E8,согласовано: Советы по уходу,ok,,False,{},model
+2026-07-21T02:19:36.731Z,m60,WF0,2026-06#1784278800000,rubric_button,E11,спорная рубрика: Разборы составов,escalation,disputed_rubric,True,{},model
+2026-07-21T03:40:29.424Z,m59,WF0,2026-06#1784278800000,blogger_text,E9–E10,исправлены просмотры по замечанию блогера,data_fix,data_mismatch,False,{},model
+2026-07-21T17:00:01.000Z,m64,WF0,2026-06#1784278800000,rubric_button,F1–F5,отчёт согласован и зафиксирован,cycle_done,,False,"{""cycle_minutes"": 6240, ""rework_rounds"": 1, ""disputes"": 1, ""data_fixes"": 1, ""blogger_questions"": 1, ""rubrics_total"": 4, ""rubrics_agreed"": 3}",model
+2026-08-17T09:09:18.611Z,m89,WF0,2026-07#1786957200000,report,ERR,"сбой ИИ-шага: {""message"":""Request timed out after 60000 ms"",""name"":""NodeApiError""}",error,ai_timeout,True,{},model
+2026-08-17T09:52:37.474Z,m90,WF0,2026-07#1786957200000,report,B1–B13,"данные проверены, отчёт рассчитан: 27 публикаций, 2 аномалии",cycle_start,,False,"{""pubs_total"": 28, ""pubs_with_metrics"": 27, ""anomalies"": 2}",model
+2026-08-17T09:53:05.474Z,m90,WF0,2026-07#1786957200000,report,QA,"контролёр: незнакомых цифр 1, рубрик без вывода 0",warning,qa_mismatch,False,"{""unknown_numbers"": 1, ""rubrics_without_conclusion"": 0}",model
+2026-08-17T17:22:00.807Z,m91,WF0,2026-07#1786957200000,pr_button,D4,PR вернул на доработку,rework,,False,{},model
+2026-08-17T17:26:51.377Z,m92,WF0,2026-07#1786957200000,pr_comment,D5,комментарий PR: уточнить вывод по рубрике,ok,,False,{},model
+2026-08-18T06:00:16.759Z,m94,WF0,,,D1 Пакет на проверку PR,Bad Request: message is too long,error,workflow_crash,True,"{""mode"": ""webhook"", ""error_name"": ""NodeApiError""}",model
+2026-08-18T10:01:18.127Z,m93,WF0,2026-07#1786957200000,pr_button,D4,"PR утвердил выводы, сводка отправлена блогеру",ok,,False,{},model
+2026-08-18T18:25:30.022Z,m95,WF0,2026-07#1786957200000,blogger_text,E5,реплика блогера: question,ok,,False,{},model
+2026-08-18T18:25:48.022Z,m95,WF0,2026-07#1786957200000,blogger_text,QA2,"ответ блогеру, незнакомых цифр 0",ok,,False,{},model
+2026-08-19T07:57:22.234Z,m98,WF0,2026-07#1786957200000,blogger_text,E5,реплика блогера: question,ok,,False,{},model
+2026-08-19T07:57:40.234Z,m98,WF0,2026-07#1786957200000,blogger_text,QA2,"ответ блогеру, незнакомых цифр 0",ok,,False,{},model
+2026-08-19T09:19:38.672Z,m97,WF0,2026-07#1786957200000,blogger_text,E5,реплика блогера: question,ok,,False,{},model
+2026-08-19T09:19:56.672Z,m97,WF0,2026-07#1786957200000,blogger_text,QA2,"ответ блогеру, незнакомых цифр 0",ok,,False,{},model
+2026-08-19T23:24:32.726Z,m100,WF0,2026-07#1786957200000,rubric_button,E11,спорная рубрика: Разборы составов,escalation,disputed_rubric,True,{},model
+2026-08-19T23:52:08.083Z,m101,WF0,2026-07#1786957200000,rubric_button,E8,согласовано: Влоги,ok,,False,{},model
+2026-08-20T00:10:50.011Z,m96,WF0,2026-07#1786957200000,blogger_text,E5,реплика блогера: question,ok,,False,{},model
+2026-08-20T00:11:08.011Z,m96,WF0,2026-07#1786957200000,blogger_text,QA2,"ответ блогеру, незнакомых цифр 0",ok,,False,{},model
+2026-08-20T02:26:48.222Z,m99,WF0,2026-07#1786957200000,blogger_text,E9–E10,исправлены просмотры по замечанию блогера,data_fix,data_mismatch,False,{},model
+2026-08-20T03:37:38.990Z,m102,WF0,2026-07#1786957200000,rubric_button,E8,согласовано: Закулисье,ok,,False,{},model
+2026-08-20T04:43:14.620Z,m103,WF0,2026-07#1786957200000,rubric_button,E8,согласовано: Советы по уходу,ok,,False,{},model
+2026-08-20T20:00:01.000Z,m104,WF0,2026-07#1786957200000,rubric_button,F1–F5,отчёт согласован и зафиксирован,cycle_done,,False,"{""cycle_minutes"": 4980, ""rework_rounds"": 1, ""disputes"": 1, ""data_fixes"": 1, ""blogger_questions"": 4, ""rubrics_total"": 4, ""rubrics_agreed"": 3}",model
+2026-09-17T09:44:46.371Z,m122,WF0,2026-08#1789635600000,report,B1–B13,"данные проверены, отчёт рассчитан: 29 публикаций, 2 аномалии",cycle_start,,False,"{""pubs_total"": 29, ""pubs_with_metrics"": 29, ""anomalies"": 2}",model
+2026-09-17T09:45:14.371Z,m122,WF0,2026-08#1789635600000,report,QA,"контролёр: незнакомых цифр 0, рубрик без вывода 0",ok,,False,"{""unknown_numbers"": 0, ""rubrics_without_conclusion"": 0}",model
+2026-09-18T06:21:19.528Z,m123,WF0,2026-08#1789635600000,pr_button,D4,"PR утвердил выводы, сводка отправлена блогеру",ok,,False,{},model
+2026-09-18T14:14:26.578Z,m125,WF0,2026-08#1789635600000,blogger_text,E5,реплика блогера: question,ok,,False,{},model
+2026-09-18T14:14:44.578Z,m125,WF0,2026-08#1789635600000,blogger_text,QA2,"ответ блогеру, незнакомых цифр 0",ok,,False,{},model
+2026-09-19T03:21:19.014Z,m124,WF0,2026-08#1789635600000,blogger_text,E5,реплика блогера: question,ok,,False,{},model
+2026-09-19T03:21:37.014Z,m124,WF0,2026-08#1789635600000,blogger_text,QA2,"ответ блогеру, незнакомых цифр 0",ok,,False,{},model
+2026-09-19T03:23:37.278Z,m127,WF0,2026-08#1789635600000,blogger_text,E5,реплика блогера: question,ok,,False,{},model
+2026-09-19T03:23:55.278Z,m127,WF0,2026-08#1789635600000,blogger_text,QA2,"ответ блогеру, незнакомых цифр 0",ok,,False,{},model
+2026-09-19T06:29:25.654Z,m126,WF0,2026-08#1789635600000,blogger_text,E5,реплика блогера: question,ok,,False,{},model
+2026-09-19T06:29:43.654Z,m126,WF0,2026-08#1789635600000,blogger_text,QA2,"ответ блогеру, незнакомых цифр 0",ok,,False,{},model
+2026-09-19T16:25:22.448Z,m129,WF0,2026-08#1789635600000,rubric_button,E8,согласовано: Влоги,ok,,False,{},model
+2026-09-19T17:51:42.375Z,m128,WF0,2026-08#1789635600000,rubric_button,E11,спорная рубрика: Разборы составов,escalation,disputed_rubric,True,{},model
+2026-09-19T19:15:35.283Z,m131,WF0,2026-08#1789635600000,rubric_button,E8,согласовано: Советы по уходу,ok,,False,{},model
+2026-09-19T22:45:52.584Z,m130,WF0,2026-08#1789635600000,rubric_button,E8,согласовано: Закулисье,ok,,False,{},model
+2026-09-20T08:00:01.000Z,m132,WF0,2026-08#1789635600000,rubric_button,F1–F5,отчёт согласован и зафиксирован,cycle_done,,False,"{""cycle_minutes"": 4260, ""rework_rounds"": 0, ""disputes"": 1, ""data_fixes"": 0, ""blogger_questions"": 4, ""rubrics_total"": 4, ""rubrics_agreed"": 3}",model
+2026-10-16T09:44:32.615Z,m153,WF0,2026-09#1792141200000,report,B1–B13,"данные проверены, отчёт рассчитан: 30 публикаций, 2 аномалии",cycle_start,,False,"{""pubs_total"": 30, ""pubs_with_metrics"": 30, ""anomalies"": 2}",model
+2026-10-16T09:45:00.615Z,m153,WF0,2026-09#1792141200000,report,QA,"контролёр: незнакомых цифр 0, рубрик без вывода 0",ok,,False,"{""unknown_numbers"": 0, ""rubrics_without_conclusion"": 0}",model
+2026-10-16T15:20:32.027Z,m154,WF0,2026-09#1792141200000,pr_button,D4,PR вернул на доработку,rework,,False,{},model
+2026-10-16T15:31:26.030Z,m155,WF0,2026-09#1792141200000,pr_comment,D5,комментарий PR: уточнить вывод по рубрике,ok,,False,{},model
+2026-10-17T03:39:48.393Z,m156,WF0,2026-09#1792141200000,pr_button,D4,"PR утвердил выводы, сводка отправлена блогеру",ok,,False,{},model
+2026-10-17T12:34:28.451Z,m159,WF0,2026-09#1792141200000,blogger_text,E5,реплика блогера: question,ok,,False,{},model
+2026-10-17T12:34:46.451Z,m159,WF0,2026-09#1792141200000,blogger_text,QA2,"ответ блогеру, незнакомых цифр 0",ok,,False,{},model
+2026-10-17T17:30:42.214Z,m152,WF0,2026-09#1792141200000,blogger_text,ERR,"сбой ИИ-шага: {""message"":""429 Rate limit reached for requests"",""name"":""NodeApiError""}",error,ai_rate_limit,True,{},model
+2026-10-17T18:21:59.663Z,m158,WF0,2026-09#1792141200000,blogger_text,E5,реплика блогера: question,ok,,False,{},model
+2026-10-17T18:22:17.663Z,m158,WF0,2026-09#1792141200000,blogger_text,QA2,"ответ блогеру, незнакомых цифр 0",ok,,False,{},model
+2026-10-17T20:29:52.006Z,m157,WF0,2026-09#1792141200000,blogger_text,E5,реплика блогера: question,ok,,False,{},model
+2026-10-17T20:30:10.006Z,m157,WF0,2026-09#1792141200000,blogger_text,QA2,"ответ блогеру, незнакомых цифр 0",ok,,False,{},model
+2026-10-18T09:35:30.748Z,m161,WF0,2026-09#1792141200000,rubric_button,E8,согласовано: Разборы составов,ok,,False,{},model
+2026-10-18T10:27:01.959Z,m163,WF0,2026-09#1792141200000,rubric_button,E8,согласовано: Закулисье,ok,,False,{},model
+2026-10-18T10:55:06.305Z,m160,WF0,2026-09#1792141200000,blogger_text,E9–E10,исправлены просмотры по замечанию блогера,data_fix,data_mismatch,False,{},model
+2026-10-18T14:07:15.274Z,m162,WF0,2026-09#1792141200000,rubric_button,E8,согласовано: Влоги,ok,,False,{},model
+2026-10-18T14:22:08.122Z,m164,WF0,2026-09#1792141200000,rubric_button,E8,согласовано: Советы по уходу,ok,,False,{},model
+2026-10-18T23:00:01.000Z,m165,WF0,2026-09#1792141200000,rubric_button,F1–F5,отчёт согласован и зафиксирован,cycle_done,,False,"{""cycle_minutes"": 3720, ""rework_rounds"": 1, ""disputes"": 0, ""data_fixes"": 1, ""blogger_questions"": 3, ""rubrics_total"": 4, ""rubrics_agreed"": 4}",model
+2026-11-17T09:37:48.821Z,m189,WF0,2026-10#1794906000000,report,B1–B13,"данные проверены, отчёт рассчитан: 28 публикаций, 2 аномалии",cycle_start,,False,"{""pubs_total"": 28, ""pubs_with_metrics"": 28, ""anomalies"": 2}",model
+2026-11-17T09:38:16.821Z,m189,WF0,2026-10#1794906000000,report,QA,"контролёр: незнакомых цифр 0, рубрик без вывода 0",ok,,False,"{""unknown_numbers"": 0, ""rubrics_without_conclusion"": 0}",model
+2026-11-18T01:01:21.720Z,m190,WF0,2026-10#1794906000000,pr_button,D4,"PR утвердил выводы, сводка отправлена блогеру",ok,,False,{},model
+2026-11-18T22:05:31.539Z,m193,WF0,2026-10#1794906000000,rubric_button,E8,согласовано: Разборы составов,ok,,False,{},model
+2026-11-18T23:26:53.319Z,m196,WF0,2026-10#1794906000000,rubric_button,E8,согласовано: Советы по уходу,ok,,False,{},model
+2026-11-19T05:19:49.297Z,m195,WF0,2026-10#1794906000000,rubric_button,E8,согласовано: Закулисье,ok,,False,{},model
+2026-11-19T05:43:44.607Z,m194,WF0,2026-10#1794906000000,rubric_button,E8,согласовано: Влоги,ok,,False,{},model
+2026-11-19T07:33:46.754Z,m192,WF0,2026-10#1794906000000,blogger_text,E5,реплика блогера: question,ok,,False,{},model
+2026-11-19T07:34:04.754Z,m192,WF0,2026-10#1794906000000,blogger_text,QA2,"ответ блогеру, незнакомых цифр 0",ok,,False,{},model
+2026-11-19T07:49:49.894Z,m191,WF0,2026-10#1794906000000,blogger_text,E5,реплика блогера: question,ok,,False,{},model
+2026-11-19T07:50:07.894Z,m191,WF0,2026-10#1794906000000,blogger_text,QA2,"ответ блогеру, незнакомых цифр 0",ok,,False,{},model
+2026-11-19T14:00:01.000Z,m197,WF0,2026-10#1794906000000,rubric_button,F1–F5,отчёт согласован и зафиксирован,cycle_done,,False,"{""cycle_minutes"": 3180, ""rework_rounds"": 0, ""disputes"": 0, ""data_fixes"": 0, ""blogger_questions"": 2, ""rubrics_total"": 4, ""rubrics_agreed"": 4}",model
