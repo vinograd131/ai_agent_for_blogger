@@ -26,6 +26,9 @@ TEXT, TEXT2, GRID = "#191919", "#666666", "#ececec"
 ZONE = {"ok": ("✅", "в норме", GOOD), "warn": ("⚠️", "внимание", WARN), "bad": ("⛔", "критично", BAD),
         "nodata": ("⏳", "нет данных", GREY)}
 SRC = {"real": "реальные (n8n)", "model": "модельные (пилот)", "mixed": "модельные + реальные"}
+TASKS = {"report": "сборка отчёта (/report)", "pr_comment": "доработка выводов по комментарию PR",
+         "pr_button": "решение PR по пакету", "blogger_text": "ответ на реплику блогера",
+         "rubric_button": "согласование рубрики", "status": "служебный запрос (/status, напоминание)"}
 
 st.set_page_config(page_title="Мониторинг отчёта блогера и ИИ-агента", page_icon="📊", layout="wide")
 st.markdown(f"""
@@ -265,12 +268,17 @@ n_runs, n_failed = len(prod), int(prod["execution_id"].isin(failed_ids).sum())
 rate = n_failed / n_runs * 100 if n_runs else float("nan")
 p95 = prod["duration_s"].quantile(0.95) if n_runs else float("nan")
 k = st.columns(5)
+z7 = M.TARGETS["M7"].zone(rate)
+zp = "nodata" if pd.isna(p95) else ("ok" if p95 <= M.LATENCY_P95_TARGET_S else "bad")
 k[0].metric("Рабочих выполнений WF0", f"{n_runs}", help="Запуски из Telegram (webhook). Ручные тесты из редактора не учитываются.")
 k[1].metric("Неуспешных выполнений", f"{n_failed}", help="Падения workflow (WF8) + сбои ИИ-шагов (ветка ERR0)")
-k[2].metric("Доля неуспешных (M7)", f"{fmt(rate)} %", help="Цель ≤ 5 %, критично > 10 %")
-k[3].metric("Требуют человека", f"{int(inc['needs_human'].sum())}", help="Сбои, после которых нужен /retry или разбор PR")
-k[4].metric("p95 времени ответа", f"{fmt(p95)} с", help=f"Цель ≤ {fmt(M.LATENCY_P95_TARGET_S)} с")
-st.caption(f"За период {fmt_day(p_from)} — {fmt_day(p_to)}. Карточки считаются по журналу сбоев (раздел 4): "
+k[2].metric(f"Доля неуспешных (M7) · цель ≤ {fmt(M.TARGETS['M7'].warn)} %", f"{fmt(rate)} %",
+            delta=f"{ZONE[z7][0]} {ZONE[z7][1]}", delta_color="off", help="Критично > 10 %")
+k[3].metric("Сбоев, требующих человека", f"{int(inc['needs_human'].sum())}", help="Сбои, после которых нужен /retry или разбор PR")
+k[4].metric(f"p95 времени ответа · цель ≤ {fmt(M.LATENCY_P95_TARGET_S)} с", f"{fmt(p95)} с",
+            delta=f"{ZONE[zp][0]} {ZONE[zp][1]}", delta_color="off")
+st.caption(f"Карточки этого раздела — за весь выбранный период {fmt_day(p_from)} — {fmt_day(p_to)} "
+           f"(карточка M7 в разделе 1 — за последнюю неделю). Считаются по журналу сбоев (раздел 4): "
            f"{len(inc)} записей, из них по WF0 — {n_failed}.")
 
 a, b = st.columns(2)
@@ -332,7 +340,7 @@ if len(inc):
         j = j[j["needs_human"]]
     view = pd.DataFrame({
         "Время (UTC)": j["time"].dt.strftime("%d.%m.%Y %H:%M:%S"),
-        "Workflow": j["workflow"], "Выполнение": j["execution_id"], "Задача (маршрут)": j["route"].replace("", "—"),
+        "Workflow": j["workflow"], "Выполнение": j["execution_id"], "Задача": j["route"].map(lambda r: TASKS.get(r, r or "—")),
         "Этап сбоя": j["step"], "Вид": j["kind"], "Тип ошибки": j["error_type"], "Причина (текст ошибки)": j["message"],
         "Нужен человек": j["needs_human"].map({True: "да", False: "нет"}),
         "Повторяется": j["repeated"].map({True: "⚠️ да", False: "нет"}),
@@ -378,7 +386,7 @@ if len(inc):
          "после 3 попыток», PR — сообщение о сбое ИИ-шага (ветка ERR0)." if r["kind"] == "Сбой ИИ-шага" else
          "PR-менеджер получил в Telegram уведомление «🚨 Сбой workflow…» с нодой и текстом ошибки (обработчик WF8)."),
         ("2. Обнаружение", f"Карточка «Неуспешных выполнений» выросла; в журнале (раздел 4) запись "
-         f"от {r['time']:%d.%m.%Y %H:%M} UTC, выполнение **{r['execution_id']}**, маршрут «{r['route'] or '—'}»"
+         f"от {r['time']:%d.%m.%Y %H:%M} UTC, выполнение **{r['execution_id']}**, задача «{TASKS.get(r['route'], r['route'] or '—')}»"
          + (f" — [открыть в n8n]({r['n8n_url']})." if r["n8n_url"] else ".")),
         ("3. Локализация", f"Этап сбоя: **{r['step']}**; тип: `{r['error_type']}`; текст: «{r['message'][:300]}»."),
         ("4. Причина", cause + (f" Такой же сбой на этом этапе встречался {len(same)} раз(а) — "
