@@ -14,3 +14,19 @@ ts,execution_id,workflow,cycle_id,route,step,event,status,error_type,needs_human
 2026-12-09T15:24:28.901Z,backfill,WF0,2026-11#1796829666134,,F1–F5,отчёт согласован и зафиксирован,cycle_done,,False,"{""cycle_minutes"":3,""rework_rounds"":1,""disputes"":1,""data_fixes"":0,""blogger_questions"":0,""rubrics_total"":5,""rubrics_agreed"":4}",real
 2026-12-13T10:43:22.558Z,58,WF0,2026-11#1797158602558,report,B1–B13,"данные проверены, отчёт рассчитан: 28 публикаций, 2 аномалии",cycle_start,,False,"{""pubs_total"":28,""pubs_with_metrics"":28,""anomalies"":2}",real
 2026-12-13T10:43:30.803Z,58,WF0,2026-11#1797158602558,report,ERR,"сбой ИИ-шага: ""Bad request - please check your parameters""",error,ai_step_failure,True,{},real
+2026-12-13T11:50:12.896Z,66,WF0,2026-11#1797162612896,report,B1–B13,"данные проверены, отчёт рассчитан: 28 публикаций, 2 аномалии",cycle_start,,False,"{""pubs_total"":28,""pubs_with_metrics"":28,""anomalies"":2}",real
+2026-12-13T11:51:12.530Z,66,WF0,2026-11#1797162612896,report,QA,"контролёр: незнакомых цифр 0, рубрик без вывода 1",warning,qa_mismatch,False,"{""unknown_numbers"":0,""rubrics_without_conclusion"":1}",real
+2026-12-13T11:51:13.121Z,66,WF0,,report,RUN,запуск агента,run,,False,"{""latency_s"":63.1}",real
+2026-12-13T11:53:35.408Z,68,WF0,2026-11#1797162612896,pr_button,D4,"PR утвердил выводы, сводка отправлена блогеру",ok,,False,{},real
+2026-12-13T11:53:35.695Z,68,WF0,,pr_button,RUN,запуск агента,run,,False,{},real
+2026-12-13T11:53:38.453Z,69,WF0,2026-11#1797162612896,rubric_button,E8,согласовано: Разборы составов,ok,,False,{},real
+2026-12-13T11:53:38.607Z,69,WF0,,rubric_button,RUN,запуск агента,run,,False,{},real
+2026-12-13T11:53:39.061Z,70,WF0,2026-11#1797162612896,rubric_button,E8,согласовано: Влоги,ok,,False,{},real
+2026-12-13T11:53:39.250Z,70,WF0,,rubric_button,RUN,запуск агента,run,,False,{},real
+2026-12-13T11:53:40.314Z,71,WF0,2026-11#1797162612896,rubric_button,E8,согласовано: Закулисье,ok,,False,{},real
+2026-12-13T11:53:40.484Z,71,WF0,,rubric_button,RUN,запуск агента,run,,False,{},real
+2026-12-13T11:53:41.026Z,72,WF0,2026-11#1797162612896,rubric_button,E8,согласовано: Коллаборации,ok,,False,{},real
+2026-12-13T11:53:42.224Z,72,WF0,,rubric_button,RUN,запуск агента,run,,False,{},real
+2026-12-13T11:53:45.939Z,73,WF0,2026-11#1797162612896,rubric_button,E8,согласовано: Советы по уходу,ok,,False,{},real
+2026-12-13T11:53:45.950Z,73,WF0,2026-11#1797162612896,rubric_button,F1–F5,отчёт согласован и зафиксирован,cycle_done,,False,"{""cycle_minutes"":4,""rework_rounds"":0,""disputes"":0,""data_fixes"":0,""blogger_questions"":0,""rubrics_total"":5,""rubrics_agreed"":5}",real
+2026-12-13T11:53:46.323Z,73,WF0,,rubric_button,RUN,запуск агента,run,,False,{},real

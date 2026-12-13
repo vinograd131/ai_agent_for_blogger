@@ -205,7 +205,12 @@ def cycles(ev: pd.DataFrame) -> pd.DataFrame:
     if cy.empty:
         return cy
     cy["cycle_hours"] = (cy["done_ts"] - cy["start_ts"]).dt.total_seconds() / 3600
-    return cy.sort_values("start_ts").reset_index(drop=True)
+    cy = cy.sort_values("start_ts").reset_index(drop=True)
+    # Незакрытый цикл, после которого PR запустил новый цикл за тот же месяц отчёта (/report или /retry),
+    # считается заменённым: он не ждёт согласования, а его сбои остаются в журнале.
+    later = cy.groupby("report_month")["start_ts"].transform("max")
+    cy["superseded"] = ~cy["closed"] & (cy["start_ts"] < later)
+    return cy
 
 
 def cycle_metrics(cy: pd.DataFrame) -> pd.DataFrame:

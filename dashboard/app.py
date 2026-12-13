@@ -66,6 +66,9 @@ def get_data():
 ex_all, ev_all, meta, live_error = get_data()
 
 with st.sidebar:
+    if st.button("🔄 Обновить данные сейчас", help="Сбросить кэш и заново забрать журнал из n8n"):
+        get_data.clear()
+        st.rerun()
     st.header("Фильтры")
     show_model = st.toggle("Показывать модельную историю", value=True,
                            help="Июнь–ноябрь 2026 — модельные данные (generate_history.py), "
@@ -158,8 +161,11 @@ for _, r in summ[summ["zone"].isin(["warn", "bad"])].iterrows():
     attention.append(f"{ZONE[r['zone']][0]} **{r['code']} {r['name']}** = {fmt(r['value'])} {r['unit']} "
                      f"(граница {fmt(r['warn'])}) за {r['period']}")
 recent = inc[(inc["month"] == p_to) & inc["needs_human"]] if len(inc) else inc
-if len(recent):
-    attention.append(f"⛔ Сбоев агента за {p_to}, которые ждут разбора: **{len(recent)}** — см. журнал (раздел 4)")
+pending = recent[recent["cause"].fillna("") == ""] if len(recent) else recent
+if len(pending):
+    attention.append(f"⛔ Сбоев агента за {p_to}, которые ждут разбора: **{len(pending)}** — см. журнал (раздел 4)")
+elif len(recent):
+    attention.append(f"✅ Сбоев агента за {p_to}: {len(recent)}, все разобраны — см. журнал (раздел 4)")
 rep = inc[inc["repeated"]]
 if len(rep):
     since = (pd.Period(p_to, "M") - 1).strftime("%Y-%m")  # актуальны повторы за последние 2 месяца периода
@@ -167,8 +173,9 @@ if len(rep):
         n = int(((inc["error_type"] == et) & (inc["step"] == stp)).sum())
         attention.append(f"⚠️ **Повторяющаяся ошибка** `{et}` на этапе «{stp}»: {n} случаев, "
                          f"последний {g['time'].max():%d.%m.%Y} — нужна доработка агента")
-if len(cm) and (~cm["closed"]).any():
-    open_c = cm[~cm["closed"]].iloc[-1]
+open_cycles = cm[~cm["closed"] & ~cm["superseded"]] if len(cm) else cm
+if len(open_cycles):
+    open_c = open_cycles.iloc[-1]
     attention.append(f"⏳ Цикл отчёта за {open_c['report_month']} ещё не согласован (запущен {open_c['start_ts']:%d.%m %H:%M})")
 if attention:
     for a in attention:
@@ -229,7 +236,9 @@ for row_codes in (["M1", "M2", "M3"], ["M4", "M5", "M6"]):
 
 with st.expander("Циклы отчёта — исходные данные для M1–M6, M8"):
     if len(cm):
-        show = cm[["report_month", "period", "source", "start_ts", "done_ts", "cycle_hours", "pubs_total",
+        cm = cm.assign(state=cm.apply(lambda r: "✅ согласован" if r["closed"] else
+                                      ("↻ заменён перезапуском" if r["superseded"] else "⏳ в работе"), axis=1))
+        show = cm[["report_month", "state", "period", "source", "start_ts", "done_ts", "cycle_hours", "pubs_total",
                    "pubs_with_metrics", "rework_rounds", "rubrics_total", "rubrics_agreed", "qa_mismatches",
                    "data_fixes", "escalations", "errors", "M1", "M2", "M3", "M4", "M5", "M6", "M8"]].copy()
         show["source"] = show["source"].map(SRC)
